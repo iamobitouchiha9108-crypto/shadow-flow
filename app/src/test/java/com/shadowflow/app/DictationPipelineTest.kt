@@ -1,0 +1,264 @@
+package com.shadowflow.app
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.shadowflow.app.audio.AudioWaveformAnalyzer
+import com.shadowflow.app.data.local.KeyVault
+import com.shadowflow.app.data.local.PreferencesRepository
+import com.shadowflow.app.data.local.ShadowFlowDatabase
+import com.shadowflow.app.data.model.AiProvider
+import com.shadowflow.app.data.model.DictationMode
+import com.shadowflow.app.data.model.DictationStatus
+import com.shadowflow.app.data.model.HinglishScript
+import com.shadowflow.app.data.remote.ApiError
+import com.shadowflow.app.data.remote.TextCleanupClient
+import com.shadowflow.app.data.remote.WhisperClient
+import com.shadowflow.app.domain.DictationPipeline
+import com.shadowflow.app.domain.PipelineOutcome
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.io.FileOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+class DictationPipelineTest {
+
+    private lateinit var context: Context
+    private lateinit var db: ShadowFlowDatabase
+    private lateinit var prefs: PreferencesRepository
+    private lateinit var server: MockWebServer
+    private lateinit var pipeline: DictationPipeline
+    private lateinit var fakeVault: InMemoryKeyVault
+
+    private class InMemoryKeyVault : KeyVault {
+        private val keys = mutableMapOf<AiProvider, String>()
+        override fun saveApiKey(provider: AiProvider, rawKey: String) {
+            keys[provider] = rawKey
+        }
+        override fun getApiKey(provider: AiProvider): String? = keys[provider]
+        override fun clearApiKey(provider: AiProvider) {
+            keys.remove(provider)
+        }
+    }
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, ShadowFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        prefs = PreferencesRepository(context)
+        server = MockWebServer()
+        server.start()
+        fakeVault = InMemoryKeyVault()
+
+        val client = OkHttpClient()
+        pipeline = DictationPipeline(
+            whisperClient = WhisperClient(client),
+            cleanupClient = TextCleanupClient(client),
+            dictionaryDao = db.dictionaryDao(),
+            snippetDao = db.snippetDao(),
+            historyDao = db.historyDao(),
+            preferencesRepository = prefs,
+            keyVault = fakeVault,
+            baseUrlOverride = server.url("/").toString()
+        )
+    }
+
+    @After
+    fun teardown() {
+        server.shutdown()
+        db.close()
+    }
+
+    private fun createTempWavFile(): File {
+        val file = File(context.cacheDir, "test_${System.nanoTime()}.wav")
+        val pcm = ByteArray(16000) { 12 }
+        FileOutputStream(file).use { fos ->
+            fos.write(AudioWaveformAnalyzer.buildWavHeader(pcm.size))
+            fos.write(pcm)
+        }
+        return file
+    }
+
+    @Test
+    fun `missing API key saves audio safely without losing recording`() = runTest {
+        val audio = createTempWavFile()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1500L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        )
+
+        assertTrue(outcome is PipelineOutcome.FailedSavedAudio)
+        val failed = outcome as PipelineOutcome.FailedSavedAudio
+        assertEquals(ApiError.MissingApiKey, failed.error)
+        assertTrue("Audio file must be preserved for retry", audio.exists())
+        audio.delete()
+    }
+
+    @Test
+    fun `transient 500 error retries automatically and succeeds`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_token_retry_123")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setDictationMode(DictationMode.CLEAN)
+        prefs.setHinglishScript(HinglishScript.ROMAN)
+
+        // First whisper request fails 503, second succeeds, third is cleanup
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"message":"Busy"}}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"Um kal 5 baje sorry 6 baje WhatsApp pe message bhej dena","language":"hi"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":"Kal 6 baje WhatsApp pe message bhej dena."}}]}"""
+            )
+        )
+
+        val audio = createTempWavFile()
+        val statuses = mutableListOf<String>()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 2400L,
+            peakLevel = 0.45f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp",
+            onStatusUpdate = { statuses.add(it) }
+        )
+
+        assertTrue(outcome is PipelineOutcome.ReadyToInsert)
+        val success = outcome as PipelineOutcome.ReadyToInsert
+        assertEquals("Kal 6 baje WhatsApp pe message bhej dena.", success.finalText)
+        assertEquals("hi", success.detectedLanguage)
+        assertFalse("Temp audio should be deleted only after success", audio.exists())
+        assertTrue(statuses.any { it.contains("retry", ignoreCase = true) })
+    }
+
+    @Test
+    fun `persistent failure keeps audio and succeeds on manual retryPendingItem`() = runTest {
+        fakeVault.saveApiKey(AiProvider.OPENAI, "dummy_token_openai_abc")
+        prefs.setProvider(AiProvider.OPENAI)
+
+        // Exhaust all 3 retry attempts
+        repeat(3) {
+            server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":{"message":"Down"}}"""))
+        }
+
+        val audio = createTempWavFile()
+        val failedOutcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1800L,
+            peakLevel = 0.6f,
+            targetAppPackage = "com.google.android.gm",
+            targetAppLabel = "Gmail"
+        ) as PipelineOutcome.FailedSavedAudio
+
+        assertTrue(audio.exists())
+        val savedItem = db.historyDao().getById(failedOutcome.historyId!!)!!
+        assertEquals(DictationStatus.FAILED_PENDING.name, savedItem.status)
+
+        // Now server recovers
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"Please send the invoice by Friday.","language":"en"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":"Please send the invoice by Friday."}}]}"""
+            )
+        )
+
+        val retryOutcome = pipeline.retryPendingItem(savedItem)
+        assertTrue(retryOutcome is PipelineOutcome.ReadyToInsert)
+        val recovered = retryOutcome as PipelineOutcome.ReadyToInsert
+        assertEquals("Please send the invoice by Friday.", recovered.finalText)
+        assertFalse(audio.exists())
+    }
+
+    @Test
+    fun `401 unauthorized surfaces InvalidApiKey error`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_bad_token")
+        prefs.setProvider(AiProvider.GROQ)
+
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"Invalid API Key"}}"""))
+
+        val audio = createTempWavFile()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1200L,
+            peakLevel = 0.4f,
+            targetAppPackage = "com.android.chrome",
+            targetAppLabel = "Chrome"
+        ) as PipelineOutcome.FailedSavedAudio
+
+        assertTrue(outcome.error is ApiError.InvalidApiKey)
+        assertTrue(outcome.error.userMessage.contains("rejected the API key"))
+        assertTrue(outcome.error.userMessage.contains("401"))
+        audio.delete()
+    }
+
+    @Test
+    fun `raw mode skips LLM cleanup and applies snippets cleanly`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_raw_token")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setDictationMode(DictationMode.RAW)
+        db.snippetDao().insert(
+            com.shadowflow.app.data.model.VoiceSnippet(
+                triggerPhrase = "my email",
+                expansionText = "team@shadowflow.app"
+            )
+        )
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"My email","language":"en"}"""
+            )
+        )
+
+        val audio = createTempWavFile()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1000L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.android.chrome",
+            targetAppLabel = "Chrome"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("team@shadowflow.app", outcome.finalText)
+        assertEquals(1, server.requestCount) // No chat/completions call made in RAW mode
+    }
+
+    @Test
+    fun `short or silent audio is rejected immediately without calling API`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_short_token")
+        val audio = createTempWavFile()
+
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 180L,
+            peakLevel = 0.001f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.FailedSavedAudio
+
+        assertEquals(ApiError.AudioTooShortOrSilent, outcome.error)
+        assertEquals(0, server.requestCount)
+        assertFalse(audio.exists())
+    }
+}

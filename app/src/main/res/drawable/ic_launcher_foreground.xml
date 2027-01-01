@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left waveform bar -->
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M31,45c2.2,0 4,1.8 4,4v10c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V49c0,-2.2 1.8,-4 4,-4z" />
+    <!-- Inner left bar -->
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M42,35c2.2,0 4,1.8 4,4v30c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V39c0,-2.2 1.8,-4 4,-4z" />
+    <!-- Center core bar -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,28c2.8,0 5,2.2 5,5v42c0,2.8 -2.2,5 -5,5s-5,-2.2 -5,-5V33c0,-2.8 2.2,-5 5,-5z" />
+    <!-- Inner right bar -->
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M66,35c2.2,0 4,1.8 4,4v30c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V39c0,-2.2 1.8,-4 4,-4z" />
+    <!-- Right waveform bar -->
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M77,45c2.2,0 4,1.8 4,4v10c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V49c0,-2.2 1.8,-4 4,-4z" />
+</vector>

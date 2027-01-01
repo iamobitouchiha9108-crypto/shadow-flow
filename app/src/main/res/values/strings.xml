@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shadow Flow</string>
+    <string name="accessibility_service_label">Shadow Flow Text Inserter</string>
+    <string name="accessibility_service_description">Detects when your keyboard is open and inserts your dictated voice text into active text fields (never into password fields).</string>
+    <string name="notification_channel_name">Shadow Flow Dictation</string>
+    <string name="notification_channel_desc">Shows when the floating voice dictation bubble is active or recording.</string>
+</resources>
