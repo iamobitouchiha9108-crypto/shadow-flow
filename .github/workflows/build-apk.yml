@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional tag to publish a GitHub Release (e.g. v1.0.0)'
+        description: 'Optional tag to publish a GitHub Release (e.g. v1.1.0)'
         required: false
         default: ''
 
@@ -34,17 +34,13 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Run unit tests (direct + accessibility)
+        run: ./gradlew testDirectDebugUnitTest testAccessibilityDebugUnitTest --stacktrace
 
-      - name: Run Android Lint
-        run: ./gradlew lintDebug --stacktrace
-
-      - name: Build Debug APK (universally installable)
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Run Android Lint (direct + accessibility)
+        run: ./gradlew lintDirectDebug lintAccessibilityDebug --stacktrace
 
       - name: Generate ephemeral CI release keystore if no secret provided
-        if: ${{ env.HAS_SECRET_KEYSTORE != 'true' }}
         run: |
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
@@ -63,14 +59,28 @@ jobs:
             echo "ANDROID_KEY_PASSWORD=shadowflow-ci-pass" >> $GITHUB_ENV
           fi
 
-      - name: Build Release APK
-        run: ./gradlew assembleRelease --stacktrace
+      - name: Build Direct (Play-Protect-friendly IME) & Accessibility APKs
+        run: ./gradlew assembleDirectDebug assembleDirectRelease assembleAccessibilityRelease --stacktrace
+
+      - name: Verify Direct APK has NO Play Protect fraud-block triggers
+        run: |
+          APK=app/build/outputs/apk/direct/release/app-direct-release.apk
+          BT=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          echo "Checking manifest permissions & services in $APK using $BT/aapt2"
+          BAD=$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" | grep -E "BIND_ACCESSIBILITY_SERVICE|READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE" || true)
+          if [ -n "$BAD" ]; then
+            echo "ERROR: Direct APK unexpectedly contains blocked permissions:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "OK: Direct APK is clean (no Accessibility/SMS/NotificationListener triggers)."
 
       - name: Stage APK artifacts
         run: |
           mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk release-apks/ShadowFlow-release.apk
-          cp app/build/outputs/apk/debug/app-debug.apk release-apks/ShadowFlow-debug.apk
+          cp app/build/outputs/apk/direct/release/app-direct-release.apk release-apks/ShadowFlow-direct-release.apk
+          cp app/build/outputs/apk/direct/debug/app-direct-debug.apk release-apks/ShadowFlow-direct-debug.apk
+          cp app/build/outputs/apk/accessibility/release/app-accessibility-release.apk release-apks/ShadowFlow-accessibility-release.apk
 
       - name: Upload APK build artifacts
         uses: actions/upload-artifact@v4
@@ -85,8 +95,13 @@ jobs:
           tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
           name: Shadow Flow ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
           generate_release_notes: true
+          body: |
+            ### Which APK should I download?
+            - **Recommended (`ShadowFlow-direct-release.apk`):** Fixes Google Play Protect *"App blocked to protect your device"* in India! Uses Android's official Voice Keyboard (`InputMethodService`) + floating bubble with **zero** `BIND_ACCESSIBILITY_SERVICE`, SMS, or Notification Listener permissions.
+            - **Optional (`ShadowFlow-accessibility-release.apk`):** Legacy Accessibility edition (auto-types while keeping Gboard/Samsung Keyboard active). Blocked by Play Protect Enhanced Fraud Protection when downloaded from browser unless installed via `adb install` or with Play Protect scan (and Samsung Auto Blocker) temporarily turned off.
           files: |
-            release-apks/ShadowFlow-release.apk
-            release-apks/ShadowFlow-debug.apk
+            release-apks/ShadowFlow-direct-release.apk
+            release-apks/ShadowFlow-direct-debug.apk
+            release-apks/ShadowFlow-accessibility-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

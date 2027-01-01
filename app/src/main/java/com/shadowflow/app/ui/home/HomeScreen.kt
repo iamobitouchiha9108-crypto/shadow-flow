@@ -151,9 +151,9 @@ fun HomeScreen(
                 )
                 StatusBadge(
                     label = if (isAccessibilityConnected || permissions.hasAccessibilityPermission) {
-                        "Accessibility OK"
+                        com.shadowflow.app.service.TextInsertionBridge.SERVICE_STATUS_OK
                     } else {
-                        "Accessibility Off"
+                        com.shadowflow.app.service.TextInsertionBridge.SERVICE_STATUS_OFF
                     },
                     ok = isAccessibilityConnected || permissions.hasAccessibilityPermission
                 )

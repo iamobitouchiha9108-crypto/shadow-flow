@@ -15,11 +15,24 @@ android {
         applicationId = "com.shadowflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorCredentialsCheck()
+    }
+
+    flavorDimensions += "mode"
+    productFlavors {
+        create("direct") {
+            dimension = "mode"
+            // Default flavor: uses official Android InputMethodService (Voice Keyboard) + overlay bubble.
+            // Does NOT declare BIND_ACCESSIBILITY_SERVICE, so Google Play Protect Enhanced Fraud Protection does not hard-block it.
+        }
+        create("accessibility") {
+            dimension = "mode"
+            // Legacy/advanced flavor: uses AccessibilityService to type while keeping Gboard/Samsung Keyboard active.
+        }
     }
 
     signingConfigs {

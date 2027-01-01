@@ -167,14 +167,14 @@ fun OnboardingScreen(
         PermissionStepCard(
             stepNumber = "3",
             painter = painterResource(R.drawable.ic_accessibility),
-            title = "Accessibility Service",
-            explanation = "Used strictly to detect when your keyboard opens, skip password fields safely, and insert cleaned text into the active input box.",
+            title = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_TITLE,
+            explanation = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_EXPLANATION,
             granted = permissions.hasAccessibilityPermission,
-            actionLabel = "Enable Accessibility",
+            actionLabel = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_ACTION,
             onAction = onOpenAccessibility,
-            extraHint = "Installed from APK? If Accessibility is grayed out on Android 13+, open App Info → ⋮ → Allow restricted settings.",
-            extraActionLabel = "Open App Info",
-            onExtraAction = onOpenAppInfoForRestricted
+            extraHint = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_HINT,
+            extraActionLabel = if (com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD) null else "Open App Info",
+            onExtraAction = if (com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD) null else onOpenAppInfoForRestricted
         )
 
         if (!permissions.hasNotificationPermission) {

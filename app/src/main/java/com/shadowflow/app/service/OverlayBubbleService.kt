@@ -397,17 +397,16 @@ class OverlayBubbleService : Service() {
             }
 
             is PipelineOutcome.ReadyToInsert -> {
-                val service = ShadowFlowAccessibilityService.instance
-                if (service == null) {
+                if (!TextInsertionBridge.isServiceConnected()) {
                     copyToClipboardAndNotify(
                         historyId = outcome.historyId,
                         text = outcome.finalText,
-                        reason = "Copied to clipboard (Accessibility off)"
+                        reason = TextInsertionBridge.FALLBACK_OFF_REASON
                     )
                     return
                 }
 
-                when (val insertResult = service.insertDictatedText(outcome.finalText)) {
+                when (val insertResult = TextInsertionBridge.insertText(outcome.finalText)) {
                     is InsertionOutcome.Inserted -> {
                         vibrateLight()
                         DictationStateBus.setBubbleUiState(
@@ -428,7 +427,7 @@ class OverlayBubbleService : Service() {
                         ).show()
                         scheduleAutoIdle(4000L)
                     }
-                    is InsertionOutcome.Failed -> {
+                    is InsertionOutcome.Failed, null -> {
                         copyToClipboardAndNotify(
                             historyId = outcome.historyId,
                             text = outcome.finalText,
@@ -453,8 +452,7 @@ class OverlayBubbleService : Service() {
 
     private fun performUndo() {
         val record = DictationStateBus.lastUndoRecord.value ?: return
-        val service = ShadowFlowAccessibilityService.instance
-        val undone = service?.undoLastInsert(record) == true
+        val undone = TextInsertionBridge.undoLastInsert(record)
         if (undone) {
             vibrateLight()
             Toast.makeText(this, "Undid last dictation", Toast.LENGTH_SHORT).show()
@@ -652,6 +650,8 @@ class OverlayBubbleService : Service() {
         }
     }
 
+    // AGP 8.5 Lint falsely flags merged flavor manifests; foregroundServiceType="microphone|specialUse" is declared in src/main/AndroidManifest.xml.
+    @SuppressLint("ForegroundServiceType")
     private fun promoteForeground(isRecording: Boolean) {
         val notification = buildNotification(isRecording)
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

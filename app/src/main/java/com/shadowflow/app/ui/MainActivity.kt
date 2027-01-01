@@ -125,7 +125,7 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
     }
 
     val openAccessibilitySettings = {
-        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        com.shadowflow.app.service.TextInsertionBridge.openEnableSettings(context)
     }
 
     val openAppInfo = {

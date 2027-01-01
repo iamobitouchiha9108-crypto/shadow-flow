@@ -27,7 +27,7 @@ import com.shadowflow.app.domain.PipelineOutcome
 import com.shadowflow.app.service.BubbleUiState
 import com.shadowflow.app.service.DictationStateBus
 import com.shadowflow.app.service.OverlayBubbleService
-import com.shadowflow.app.service.ShadowFlowAccessibilityService
+import com.shadowflow.app.service.TextInsertionBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -384,7 +384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun undoLastInsert() {
         val rec = DictationStateBus.lastUndoRecord.value ?: return
-        val ok = ShadowFlowAccessibilityService.instance?.undoLastInsert(rec) == true
+        val ok = TextInsertionBridge.undoLastInsert(rec)
         _inAppStatus.value = if (ok) "Undid last insertion." else "Focus the target field first to undo."
     }
 
@@ -393,20 +393,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        if (DictationStateBus.isAccessibilityConnected.value) return true
-        val expected = ComponentName(context, ShadowFlowAccessibilityService::class.java).flattenToString()
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val splitter = TextUtils.SimpleStringSplitter(':')
-        splitter.setString(enabled)
-        while (splitter.hasNext()) {
-            if (splitter.next().equals(expected, ignoreCase = true)) {
-                return true
-            }
-        }
-        return false
+        return TextInsertionBridge.isServiceEnabled(context)
     }
 
     private fun startOfTodayMillis(): Long {

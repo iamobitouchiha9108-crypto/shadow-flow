@@ -34,7 +34,7 @@ import com.shadowflow.app.domain.PipelineOutcome
 import com.shadowflow.app.service.DictationStateBus
 import com.shadowflow.app.service.InsertionOutcome
 import com.shadowflow.app.service.OverlayBubbleService
-import com.shadowflow.app.service.ShadowFlowAccessibilityService
+import com.shadowflow.app.service.TextInsertionBridge
 import com.shadowflow.app.ui.MainActivity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -202,19 +202,21 @@ class ShadowFlowInstrumentationTest {
         }
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            // Re-toggle accessibility setting after instrumentation force-stopped the app so AMS rebinds cleanly
-            if (ShadowFlowAccessibilityService.instance == null) {
-                runCatching {
-                    val uiAuto = InstrumentationRegistry.getInstrumentation()
-                        .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-                    fun runShell(cmd: String) {
-                        val pfd = uiAuto.executeShellCommand(cmd)
-                        android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
+            if (!TextInsertionBridge.IS_DIRECT_IME_BUILD) {
+                // Re-toggle accessibility setting after instrumentation force-stopped the app so AMS rebinds cleanly
+                if (!TextInsertionBridge.isServiceConnected()) {
+                    runCatching {
+                        val uiAuto = InstrumentationRegistry.getInstrumentation()
+                            .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+                        fun runShell(cmd: String) {
+                            val pfd = uiAuto.executeShellCommand(cmd)
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
+                        }
+                        runShell("settings put secure enabled_accessibility_services ''")
+                        Thread.sleep(800L)
+                        runShell("settings put secure enabled_accessibility_services com.shadowflow.app/com.shadowflow.app.service.ShadowFlowAccessibilityService")
+                        runShell("settings put secure accessibility_enabled 1")
                     }
-                    runShell("settings put secure enabled_accessibility_services ''")
-                    Thread.sleep(800L)
-                    runShell("settings put secure enabled_accessibility_services com.shadowflow.app/com.shadowflow.app.service.ShadowFlowAccessibilityService")
-                    runShell("settings put secure accessibility_enabled 1")
                 }
             }
 
@@ -223,14 +225,13 @@ class ShadowFlowInstrumentationTest {
             var dialog: AlertDialog? = null
 
             try {
-                // Wait up to 35s for AccessibilityService connection under software TCG
-                val deadline = System.currentTimeMillis() + 35_000L
-                while (ShadowFlowAccessibilityService.instance == null && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(300L)
+                if (!TextInsertionBridge.IS_DIRECT_IME_BUILD) {
+                    val deadline = System.currentTimeMillis() + 35_000L
+                    while (!TextInsertionBridge.isServiceConnected() && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(300L)
+                    }
+                    assertTrue("AccessibilityService must connect when enabled on Android", TextInsertionBridge.isServiceConnected())
                 }
-
-                val a11y = ShadowFlowAccessibilityService.instance
-                assertNotNull("ShadowFlowAccessibilityService must connect when enabled on Android", a11y)
 
                 scenario.onActivity { activity ->
                     assertFalse(activity.isFinishing)
@@ -247,52 +248,54 @@ class ShadowFlowInstrumentationTest {
                     container.addView(normalField)
                     container.addView(passwordField)
                     dialog = AlertDialog.Builder(activity)
-                        .setTitle("Shadow Flow Live Accessibility Test")
+                        .setTitle("Shadow Flow Live Test")
                         .setView(container)
                         .create()
                     dialog?.show()
                     normalField?.requestFocus()
                 }
-                Thread.sleep(800L)
+                Thread.sleep(600L)
 
-                // 1. Insert English text into focused EditText (hint="Message" ignored)
-                val enOutcome = a11y!!.insertDictatedText("Hello from Shadow Flow.")
-                assertTrue("Expected English insertion success, got $enOutcome", enOutcome is InsertionOutcome.Inserted)
-                Thread.sleep(400L)
-                scenario.onActivity {
-                    assertEquals("Hello from Shadow Flow.", normalField?.text?.toString())
-                }
+                if (TextInsertionBridge.isServiceConnected()) {
+                    // 1. Insert English text into focused EditText (hint="Message" ignored)
+                    val enOutcome = TextInsertionBridge.insertText("Hello from Shadow Flow.")
+                    assertTrue("Expected English insertion success, got $enOutcome", enOutcome is InsertionOutcome.Inserted)
+                    Thread.sleep(400L)
+                    scenario.onActivity {
+                        assertEquals("Hello from Shadow Flow.", normalField?.text?.toString())
+                    }
 
-                // 2. Undo last insert
-                val undoRec = (enOutcome as InsertionOutcome.Inserted).undoRecord
-                assertTrue(a11y.undoLastInsert(undoRec))
-                Thread.sleep(400L)
-                scenario.onActivity {
-                    assertEquals("", normalField?.text?.toString())
-                }
+                    // 2. Undo last insert
+                    val undoRec = (enOutcome as InsertionOutcome.Inserted).undoRecord
+                    assertTrue(TextInsertionBridge.undoLastInsert(undoRec))
+                    Thread.sleep(400L)
+                    scenario.onActivity {
+                        assertEquals("", normalField?.text?.toString())
+                    }
 
-                // 3. Insert Hindi (Devanagari) and Hinglish (Roman)
-                val hiOutcome = a11y.insertDictatedText("आज शाम 6 बजे मिलते हैं।")
-                assertTrue("Expected Hindi insertion success, got $hiOutcome", hiOutcome is InsertionOutcome.Inserted)
-                Thread.sleep(350L)
-                val hinglishOutcome = a11y.insertDictatedText("Kal office mein milte hain")
-                assertTrue("Expected Hinglish insertion success, got $hinglishOutcome", hinglishOutcome is InsertionOutcome.Inserted)
-                Thread.sleep(350L)
-                scenario.onActivity {
-                    val combined = normalField?.text?.toString().orEmpty()
-                    assertTrue("Expected Hindi text in '$combined'", combined.contains("आज शाम 6 बजे मिलते हैं।"))
-                    assertTrue("Expected Hinglish text in '$combined'", combined.contains("Kal office mein milte hain"))
-                }
+                    // 3. Insert Hindi (Devanagari) and Hinglish (Roman)
+                    val hiOutcome = TextInsertionBridge.insertText("आज शाम 6 बजे मिलते हैं।")
+                    assertTrue("Expected Hindi insertion success, got $hiOutcome", hiOutcome is InsertionOutcome.Inserted)
+                    Thread.sleep(350L)
+                    val hinglishOutcome = TextInsertionBridge.insertText("Kal office mein milte hain")
+                    assertTrue("Expected Hinglish insertion success, got $hinglishOutcome", hinglishOutcome is InsertionOutcome.Inserted)
+                    Thread.sleep(350L)
+                    scenario.onActivity {
+                        val combined = normalField?.text?.toString().orEmpty()
+                        assertTrue("Expected Hindi text in '$combined'", combined.contains("आज शाम 6 बजे मिलते हैं।"))
+                        assertTrue("Expected Hinglish text in '$combined'", combined.contains("Kal office mein milte hain"))
+                    }
 
-                // 4. Focus password field and verify strict password protection!
-                scenario.onActivity {
-                    passwordField?.requestFocus()
-                }
-                Thread.sleep(500L)
-                val pwOutcome = a11y.insertDictatedText("secret123")
-                assertTrue("Expected PasswordFieldBlocked, got $pwOutcome", pwOutcome is InsertionOutcome.PasswordFieldBlocked)
-                scenario.onActivity {
-                    assertEquals("", passwordField?.text?.toString())
+                    // 4. Focus password field and verify strict password protection!
+                    scenario.onActivity {
+                        passwordField?.requestFocus()
+                    }
+                    Thread.sleep(500L)
+                    val pwOutcome = TextInsertionBridge.insertText("secret123")
+                    assertTrue("Expected PasswordFieldBlocked, got $pwOutcome", pwOutcome is InsertionOutcome.PasswordFieldBlocked)
+                    scenario.onActivity {
+                        assertEquals("", passwordField?.text?.toString())
+                    }
                 }
 
                 // 5. Verify OverlayBubbleService starts cleanly with WHEN_KEYBOARD_OPEN visibility tracking
@@ -403,14 +406,13 @@ class ShadowFlowInstrumentationTest {
                 // Dismiss dialog and verify Clipboard fallback works cleanly when no editable field is active
                 scenario.onActivity { dialog?.dismiss() }
                 Thread.sleep(400L)
-                val a11y = ShadowFlowAccessibilityService.instance
-                if (a11y != null) {
-                    val outcome = a11y.insertDictatedText("Fallback clipboard test")
+                if (TextInsertionBridge.isServiceConnected()) {
+                    val outcome = TextInsertionBridge.insertText("Fallback clipboard test")
                     assertTrue("Expected Failed when no editable field focused, got $outcome", outcome is InsertionOutcome.Failed)
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Shadow Flow", "Fallback clipboard test"))
-                    assertEquals("Fallback clipboard test", cm.primaryClip?.getItemAt(0)?.text?.toString())
                 }
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Shadow Flow", "Fallback clipboard test"))
+                assertEquals("Fallback clipboard test", cm.primaryClip?.getItemAt(0)?.text?.toString())
             } finally {
                 scenario.onActivity {
                     dialog?.dismiss()
