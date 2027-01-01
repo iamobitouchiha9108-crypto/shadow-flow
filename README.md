@@ -2,6 +2,13 @@
 
 **Shadow Flow** is a native Kotlin Android app for AI voice dictation that works inside any app (WhatsApp, Gmail, Chrome, Slack, Notes, etc.), with a floating mic bubble, cloud Whisper speech-to-text, AI cleanup, Hinglish Roman/Devanagari switching, personal dictionary, voice snippets, and encrypted on-device API key storage.
 
+## Direct APK Download (`v1.1.0`)
+
+| File | Edition | Download |
+| --- | --- | --- |
+| **`apk/ShadowFlow-direct-release.apk`** | **Recommended** (Voice Keyboard IME, **NO** `BIND_ACCESSIBILITY_SERVICE`, Play Protect fraud-block fix) | [Download APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/raw/main/apk/ShadowFlow-direct-release.apk) · [Release](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.1.0/ShadowFlow-direct-release.apk) |
+| **`apk/ShadowFlow-accessibility-release.apk`** | Optional (Accessibility Service edition — keeps Gboard/Samsung Keyboard active) | [Download APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/raw/main/apk/ShadowFlow-accessibility-release.apk) · [Release](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.1.0/ShadowFlow-accessibility-release.apk) |
+
 ---
 
 ## Install on Android (Fix for Google Play Protect Block in India)
