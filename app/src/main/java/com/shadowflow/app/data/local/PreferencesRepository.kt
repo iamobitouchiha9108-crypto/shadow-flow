@@ -12,6 +12,7 @@ import com.shadowflow.app.data.model.AiProvider
 import com.shadowflow.app.data.model.BubbleVisibilityMode
 import com.shadowflow.app.data.model.DictationMode
 import com.shadowflow.app.data.model.HinglishScript
+import com.shadowflow.app.data.model.SpeechLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -22,7 +23,8 @@ data class UserSettings(
     val provider: AiProvider = AiProvider.GROQ,
     val whisperModel: String = AiProvider.GROQ.defaultWhisperModel,
     val cleanupModel: String = AiProvider.GROQ.defaultCleanupModel,
-    val dictationMode: DictationMode = DictationMode.CLEAN,
+    val dictationMode: DictationMode = DictationMode.RAW,
+    val speechLanguage: SpeechLanguage = SpeechLanguage.HINGLISH,
     val hinglishScript: HinglishScript = HinglishScript.ROMAN,
     val bubbleVisibilityMode: BubbleVisibilityMode = BubbleVisibilityMode.WHEN_KEYBOARD_OPEN,
     val bubbleServiceEnabled: Boolean = true,
@@ -41,9 +43,11 @@ class PreferencesRepository(private val context: Context) {
         val provider = prefs[KEY_PROVIDER]?.let { runCatching { AiProvider.valueOf(it) }.getOrNull() }
             ?: AiProvider.GROQ
         val mode = prefs[KEY_MODE]?.let { runCatching { DictationMode.valueOf(it) }.getOrNull() }
-            ?: DictationMode.CLEAN
+            ?: DictationMode.RAW
         val script = prefs[KEY_SCRIPT]?.let { runCatching { HinglishScript.valueOf(it) }.getOrNull() }
             ?: HinglishScript.ROMAN
+        val speechLang = prefs[KEY_SPEECH_LANGUAGE]?.let { runCatching { SpeechLanguage.valueOf(it) }.getOrNull() }
+            ?: if (script == HinglishScript.DEVANAGARI) SpeechLanguage.HINDI else SpeechLanguage.HINGLISH
         val visibility = prefs[KEY_VISIBILITY]?.let {
             runCatching { BubbleVisibilityMode.valueOf(it) }.getOrNull()
         } ?: if (com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD) {
@@ -57,6 +61,7 @@ class PreferencesRepository(private val context: Context) {
             whisperModel = provider.resolveWhisperModel(prefs[KEY_WHISPER_MODEL]),
             cleanupModel = provider.resolveCleanupModel(prefs[KEY_CLEANUP_MODEL]),
             dictationMode = mode,
+            speechLanguage = speechLang,
             hinglishScript = script,
             bubbleVisibilityMode = visibility,
             bubbleServiceEnabled = prefs[KEY_BUBBLE_ENABLED] ?: true,
@@ -92,8 +97,27 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[KEY_MODE] = mode.name }
     }
 
+    suspend fun setSpeechLanguage(language: SpeechLanguage) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_SPEECH_LANGUAGE] = language.name
+            when (language) {
+                SpeechLanguage.HINGLISH -> prefs[KEY_SCRIPT] = HinglishScript.ROMAN.name
+                SpeechLanguage.HINDI -> prefs[KEY_SCRIPT] = HinglishScript.DEVANAGARI.name
+                else -> {}
+            }
+        }
+    }
+
     suspend fun setHinglishScript(script: HinglishScript) {
-        context.dataStore.edit { it[KEY_SCRIPT] = script.name }
+        context.dataStore.edit { prefs ->
+            prefs[KEY_SCRIPT] = script.name
+            val curLang = prefs[KEY_SPEECH_LANGUAGE]?.let { runCatching { SpeechLanguage.valueOf(it) }.getOrNull() }
+            if (curLang == SpeechLanguage.HINGLISH && script == HinglishScript.DEVANAGARI) {
+                prefs[KEY_SPEECH_LANGUAGE] = SpeechLanguage.HINDI.name
+            } else if (curLang == SpeechLanguage.HINDI && script == HinglishScript.ROMAN) {
+                prefs[KEY_SPEECH_LANGUAGE] = SpeechLanguage.HINGLISH.name
+            }
+        }
     }
 
     suspend fun setBubbleVisibilityMode(mode: BubbleVisibilityMode) {
@@ -136,6 +160,7 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_WHISPER_MODEL = stringPreferencesKey("whisper_model")
         private val KEY_CLEANUP_MODEL = stringPreferencesKey("cleanup_model")
         private val KEY_MODE = stringPreferencesKey("dictation_mode")
+        private val KEY_SPEECH_LANGUAGE = stringPreferencesKey("speech_language")
         private val KEY_SCRIPT = stringPreferencesKey("hinglish_script")
         private val KEY_VISIBILITY = stringPreferencesKey("bubble_visibility_mode")
         private val KEY_BUBBLE_ENABLED = booleanPreferencesKey("bubble_service_enabled")

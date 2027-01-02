@@ -442,4 +442,106 @@ class DictationPipelineTest {
         }
         assertEquals(expected, prefs.currentSettings().bubbleVisibilityMode)
     }
+
+    @Test
+    fun `fresh defaults select RAW mode and Hinglish speech language with safe cycling`() = runTest {
+        val defaults = prefs.currentSettings()
+        assertEquals(DictationMode.RAW, defaults.dictationMode)
+        assertEquals(com.shadowflow.app.data.model.SpeechLanguage.HINGLISH, defaults.speechLanguage)
+        assertEquals("hi", defaults.speechLanguage.whisperCode)
+        assertEquals(DictationMode.RAW, DictationMode.TRANSLATE_TO_ENGLISH.nextNonTranslate())
+        assertEquals(DictationMode.RAW, DictationMode.CASUAL.nextNonTranslate())
+
+        prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.HINDI)
+        assertEquals(HinglishScript.DEVANAGARI, prefs.currentSettings().hinglishScript)
+        prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.HINGLISH)
+        assertEquals(HinglishScript.ROMAN, prefs.currentSettings().hinglishScript)
+    }
+
+    @Test
+    fun `whisper request sends language hi for Hinglish, en for English, and omits for Auto`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_lang_token")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setDictationMode(DictationMode.RAW)
+
+        // 1. HINGLISH -> language=hi
+        prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.HINGLISH)
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"text":"Kal milte hain","language":"hi"}"""))
+        pipeline.processAudio(createTempWavFile(), 1000L, 0.4f, "com.whatsapp", "WhatsApp")
+        val hiReqBody = server.takeRequest().body.readUtf8()
+        assertTrue(hiReqBody.contains("name=\"language\"\r\n\r\nhi"))
+
+        // 2. ENGLISH -> language=en
+        prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.ENGLISH)
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"text":"Meet tomorrow","language":"en"}"""))
+        pipeline.processAudio(createTempWavFile(), 1000L, 0.4f, "com.whatsapp", "WhatsApp")
+        val enReqBody = server.takeRequest().body.readUtf8()
+        assertTrue(enReqBody.contains("name=\"language\"\r\n\r\nen"))
+
+        // 3. AUTO -> no language field forced
+        prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.AUTO)
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"text":"Bonjour","language":"fr"}"""))
+        pipeline.processAudio(createTempWavFile(), 1000L, 0.4f, "com.whatsapp", "WhatsApp")
+        val autoReqBody = server.takeRequest().body.readUtf8()
+        assertFalse(autoReqBody.contains("name=\"language\""))
+    }
+
+    @Test
+    fun `raw mode blocks unauthorized English translation and converts Devanagari to Roman Hinglish`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_antitranslate_raw")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setDictationMode(DictationMode.RAW)
+        prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.HINGLISH)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"मैं हिंग्लिश में बोल रहा हूँ तो वो इंग्लिश में कर रहा है।","language":"hi"}"""
+            )
+        )
+        // Simulate LLM disobeying and returning an English translation instead of Roman Hinglish
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":"I am speaking in Hinglish so it is doing it in English."}}]}"""
+            )
+        )
+
+        val outcome = pipeline.processAudio(
+            audioFile = createTempWavFile(),
+            durationMs = 1500L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("main Hinglish me bol raha hu to wo English me kar raha hai.", outcome.finalText)
+    }
+
+    @Test
+    fun `casual mode blocks unauthorized English translation of Roman Hinglish`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_antitranslate_casual")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setDictationMode(DictationMode.CASUAL)
+        prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.HINGLISH)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"Abhi bhi sahi se kaam nahi kar raha hai","language":"hi"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":"Still it is not working properly"}}]}"""
+            )
+        )
+
+        val outcome = pipeline.processAudio(
+            audioFile = createTempWavFile(),
+            durationMs = 1500L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("Abhi bhi sahi se kaam nahi kar raha hai", outcome.finalText)
+    }
 }

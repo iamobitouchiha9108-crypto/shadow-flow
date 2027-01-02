@@ -20,6 +20,7 @@ import com.shadowflow.app.data.model.DictationHistoryItem
 import com.shadowflow.app.data.model.DictationMode
 import com.shadowflow.app.data.model.DictionaryEntry
 import com.shadowflow.app.data.model.HinglishScript
+import com.shadowflow.app.data.model.SpeechLanguage
 import com.shadowflow.app.data.model.UndoRecord
 import com.shadowflow.app.data.model.VoiceSnippet
 import com.shadowflow.app.data.remote.ApiResult
@@ -189,6 +190,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDictationMode(mode: DictationMode) {
         viewModelScope.launch { prefs.setDictationMode(mode) }
+    }
+
+    fun setSpeechLanguage(language: SpeechLanguage) {
+        viewModelScope.launch { prefs.setSpeechLanguage(language) }
     }
 
     fun setHinglishScript(script: HinglishScript) {

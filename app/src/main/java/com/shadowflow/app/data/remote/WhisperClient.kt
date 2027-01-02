@@ -25,6 +25,7 @@ class WhisperClient(
         model: String,
         audioFile: File,
         dictionaryPrompt: String?,
+        languageCode: String? = null,
         baseUrlOverride: String? = null
     ): ApiResult<TranscriptionResponse> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -53,6 +54,11 @@ class WhisperClient(
             .addFormDataPart("model", resolvedModel)
             .addFormDataPart("response_format", responseFormat)
             .addFormDataPart("temperature", "0")
+
+        val cleanLang = languageCode?.trim().orEmpty()
+        if (cleanLang.isNotEmpty()) {
+            bodyBuilder.addFormDataPart("language", cleanLang)
+        }
 
         if (!dictionaryPrompt.isNullOrBlank()) {
             bodyBuilder.addFormDataPart("prompt", dictionaryPrompt)

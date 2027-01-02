@@ -8,30 +8,82 @@ enum class DictationMode(
     RAW(
         displayName = "Raw",
         shortLabel = "Raw",
-        description = "Direct Whisper transcript with personal snippets only."
+        description = "Ditto same-to-same: types exact spoken words (Hinglish, Hindi, or English) with snippets only."
     ),
     CLEAN(
         displayName = "Clean",
         shortLabel = "Clean",
-        description = "Removes um/uh fillers, fixes punctuation & self-corrections while keeping your exact words."
+        description = "Removes um/uh fillers and fixes punctuation while keeping your exact spoken words."
     ),
     FORMAL(
         displayName = "Formal",
         shortLabel = "Formal",
-        description = "Polished professional tone for emails and docs without adding unstated facts."
+        description = "Polished professional tone while staying in the language you spoke."
     ),
     CASUAL(
         displayName = "Casual",
         shortLabel = "Casual",
-        description = "Relaxed, natural messaging flow for chats like WhatsApp."
+        description = "Relaxed, natural messaging flow while staying in the language you spoke."
     ),
     TRANSLATE_TO_ENGLISH(
         displayName = "Translate to English",
         shortLabel = "Translate",
-        description = "Cleans and translates spoken Hindi, Hinglish, or any language into English."
+        description = "Translates spoken Hindi, Hinglish, or any language into English."
     );
 
     fun next(): DictationMode {
+        val values = entries
+        return values[(ordinal + 1) % values.size]
+    }
+
+    /** Cycles through same-language dictation modes without accidentally trapping the user in English translation. */
+    fun nextNonTranslate(): DictationMode {
+        return when (this) {
+            RAW -> CLEAN
+            CLEAN -> FORMAL
+            FORMAL -> CASUAL
+            CASUAL, TRANSLATE_TO_ENGLISH -> RAW
+        }
+    }
+}
+
+enum class SpeechLanguage(
+    val displayName: String,
+    val shortLabel: String,
+    val whisperCode: String?,
+    val defaultScript: HinglishScript,
+    val description: String
+) {
+    HINGLISH(
+        displayName = "Hinglish (HI + EN)",
+        shortLabel = "Hinglish",
+        whisperCode = "hi",
+        defaultScript = HinglishScript.ROMAN,
+        description = "Hindi + English mixed in Roman letters (e.g. 'Abhi bhi sahi se work nahi kar raha')."
+    ),
+    HINDI(
+        displayName = "Hindi (हिन्दी)",
+        shortLabel = "हिन्दी",
+        whisperCode = "hi",
+        defaultScript = HinglishScript.DEVANAGARI,
+        description = "Pure Hindi written in Devanagari script."
+    ),
+    ENGLISH(
+        displayName = "English",
+        shortLabel = "English",
+        whisperCode = "en",
+        defaultScript = HinglishScript.ROMAN,
+        description = "Pure English transcription without Hindi conversion."
+    ),
+    AUTO(
+        displayName = "Auto Detect",
+        shortLabel = "Auto",
+        whisperCode = null,
+        defaultScript = HinglishScript.ROMAN,
+        description = "Auto-detects single language per clip (pick Hinglish above so mixed speech stays Hinglish)."
+    );
+
+    fun next(): SpeechLanguage {
         val values = entries
         return values[(ordinal + 1) % values.size]
     }
@@ -68,10 +120,10 @@ enum class AiProvider(
     GROQ(
         displayName = "Groq (Ultra Fast)",
         baseUrl = "https://api.groq.com/openai/v1",
-        defaultWhisperModel = "whisper-large-v3-turbo",
-        whisperModels = listOf("whisper-large-v3-turbo", "whisper-large-v3"),
-        defaultCleanupModel = "openai/gpt-oss-20b",
-        cleanupModels = listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"),
+        defaultWhisperModel = "whisper-large-v3",
+        whisperModels = listOf("whisper-large-v3", "whisper-large-v3-turbo"),
+        defaultCleanupModel = "openai/gpt-oss-120b",
+        cleanupModels = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"),
         keyHint = "gsk_..."
     ),
     OPENAI(
@@ -89,7 +141,7 @@ enum class AiProvider(
         if (candidate.isEmpty()) return defaultWhisperModel
 
         if (this == GROQ && candidate == "distil-whisper-large-v3-en") {
-            return "whisper-large-v3-turbo"
+            return defaultWhisperModel
         }
 
         return if (candidate in whisperModels) candidate else defaultWhisperModel

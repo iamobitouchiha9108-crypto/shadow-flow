@@ -93,4 +93,32 @@ class PromptAndSnippetTest {
         )
         assertEquals("open Shadow Flow or send to contact@shadowflow.app", output)
     }
+
+    @Test
+    fun `PromptBuilder explicitly forbids translation in RAW and CLEAN modes and builds Hinglish hints`() {
+        val rawPrompt = PromptBuilder.buildCleanupSystemPrompt(
+            mode = DictationMode.RAW,
+            hinglishScript = HinglishScript.ROMAN,
+            detectedLanguage = "hi",
+            dictionary = emptyList(),
+            snippets = emptyList()
+        )
+        assertTrue(rawPrompt.contains("NEVER translate between languages"))
+        assertTrue(rawPrompt.contains("main Hinglish me bol raha hu"))
+
+        val hinglishHint = PromptBuilder.buildWhisperHint(
+            dictionary = listOf(DictionaryEntry(term = "Shadow Flow")),
+            hinglishScript = HinglishScript.ROMAN,
+            speechLanguage = com.shadowflow.app.data.model.SpeechLanguage.HINGLISH
+        )!!
+        assertTrue(hinglishHint.contains("Hinglish me bol raha hu"))
+        assertTrue(hinglishHint.contains("Shadow Flow"))
+
+        val hindiHint = PromptBuilder.buildWhisperHint(
+            dictionary = emptyList(),
+            hinglishScript = HinglishScript.DEVANAGARI,
+            speechLanguage = com.shadowflow.app.data.model.SpeechLanguage.HINDI
+        )!!
+        assertTrue(hindiHint.contains("नमस्ते"))
+    }
 }

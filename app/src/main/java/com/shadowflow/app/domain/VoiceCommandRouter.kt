@@ -16,7 +16,7 @@ sealed class VoiceAction {
 object VoiceCommandRouter {
 
     private val WAKE_PREFIX_REGEX = Regex(
-        "^(?:hey|he|hi|ok|okay|hello|o|हे|ओके)?[,.;:!?\\s-]*(?:shadow|shado|sadow|sheldon|शैडो|शेडो)(?![\\p{L}\\p{M}\\p{N}_])[,.;:!?\\s-]*",
+        "^(?:hey|he|hi|ok|okay|hello|o|हे|है|ए|ओके)?[,.;:!?\\s-]*(?:shadow|shado|sadow|sheldon|शैडो|शेडो|शडो|सेडो|सैडो)(?![\\p{L}\\p{M}\\p{N}_])[,.;:!?\\s-]*",
         RegexOption.IGNORE_CASE
     )
 

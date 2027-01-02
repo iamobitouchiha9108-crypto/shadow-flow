@@ -278,6 +278,7 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
                     onOpenApiKeySettings = { currentTab = 3 },
                     onOpenAccessibilitySettings = openAccessibilitySettings,
                     onSelectMode = viewModel::setDictationMode,
+                    onSelectSpeechLanguage = viewModel::setSpeechLanguage,
                     onSelectScript = viewModel::setHinglishScript,
                     onRetryItem = viewModel::retryHistoryItem,
                     onDeletePending = viewModel::deleteHistoryItem,

@@ -10,6 +10,7 @@ import com.shadowflow.app.data.model.DictationHistoryItem
 import com.shadowflow.app.data.model.DictationMode
 import com.shadowflow.app.data.model.DictationStatus
 import com.shadowflow.app.data.model.HinglishScript
+import com.shadowflow.app.data.model.SpeechLanguage
 import com.shadowflow.app.data.remote.ApiError
 import com.shadowflow.app.data.remote.ApiResult
 import com.shadowflow.app.data.remote.PromptBuilder
@@ -83,7 +84,11 @@ class DictationPipeline(
 
         val dictionary = dictionaryDao.getAll()
         val snippets = snippetDao.getAll()
-        val whisperPrompt = PromptBuilder.buildWhisperHint(dictionary, settings.hinglishScript)
+        val whisperPrompt = PromptBuilder.buildWhisperHint(
+            dictionary = dictionary,
+            hinglishScript = settings.hinglishScript,
+            speechLanguage = settings.speechLanguage
+        )
 
         onStatusUpdate("Transcribing...")
         val whisperResult = executeWithRetry(
@@ -95,6 +100,7 @@ class DictationPipeline(
                 model = settings.whisperModel,
                 audioFile = audioFile,
                 dictionaryPrompt = whisperPrompt,
+                languageCode = settings.speechLanguage.whisperCode,
                 baseUrlOverride = baseUrlOverride
             )
         }
@@ -178,23 +184,67 @@ class DictationPipeline(
         val dictionary = dictionaryDao.getAll()
         val snippets = snippetDao.getAll()
 
+        val effectiveScript = when (settings.speechLanguage) {
+            SpeechLanguage.HINGLISH -> HinglishScript.ROMAN
+            SpeechLanguage.HINDI -> HinglishScript.DEVANAGARI
+            SpeechLanguage.ENGLISH -> HinglishScript.ROMAN
+            SpeechLanguage.AUTO -> settings.hinglishScript
+        }
+        val needsRomanTranslit = effectiveScript == HinglishScript.ROMAN &&
+            LocalTranscriptCleaner.containsDevanagari(rawText)
+
+        fun buildSafeLocalText(stripFillers: Boolean): String {
+            val base = if (needsRomanTranslit) HinglishTransliterator.toRomanHinglish(rawText) else rawText
+            val cleaned = if (stripFillers) LocalTranscriptCleaner.cleanLocally(base) else base
+            return SnippetExpander.applyDictionaryAndSnippets(cleaned, dictionary, snippets)
+        }
+
+        fun pickValidatedCleanup(candidate: String, stripFillersFallback: Boolean): String {
+            val trimmedCandidate = candidate.trim()
+            val invalid = trimmedCandidate.isBlank() ||
+                (effectiveScript == HinglishScript.ROMAN && LocalTranscriptCleaner.containsDevanagari(trimmedCandidate)) ||
+                HinglishTransliterator.looksLikeUnauthorizedEnglishTranslation(rawText, trimmedCandidate)
+            return if (invalid) {
+                buildSafeLocalText(stripFillers = stripFillersFallback)
+            } else {
+                SnippetExpander.applyDictionaryAndSnippets(trimmedCandidate, dictionary, snippets)
+            }
+        }
+
         val finalText = when (settings.dictationMode) {
             DictationMode.RAW -> {
-                SnippetExpander.applyDictionaryAndSnippets(rawText, dictionary, snippets)
+                if (!needsRomanTranslit || apiKey.isBlank()) {
+                    // Zero LLM tokens used! Deterministic Roman conversion if Devanagari was returned offline.
+                    buildSafeLocalText(stripFillers = false)
+                } else {
+                    onStatusUpdate("Converting script...")
+                    val cleanupResult = executeWithRetry(
+                        onRetry = { attempt, max -> onStatusUpdate("Cleanup retry ($attempt/$max)...") }
+                    ) {
+                        cleanupClient.cleanup(
+                            provider = settings.provider,
+                            apiKey = apiKey,
+                            model = settings.cleanupModel,
+                            rawTranscript = rawText,
+                            mode = DictationMode.RAW,
+                            hinglishScript = effectiveScript,
+                            detectedLanguage = detectedLang,
+                            dictionary = dictionary,
+                            snippets = snippets,
+                            baseUrlOverride = baseUrlOverride
+                        )
+                    }
+                    when (cleanupResult) {
+                        is ApiResult.Success -> pickValidatedCleanup(cleanupResult.data, stripFillersFallback = false)
+                        is ApiResult.Failure -> buildSafeLocalText(stripFillers = false)
+                    }
+                }
             }
 
             DictationMode.CLEAN -> {
-                val localCleaned = SnippetExpander.applyDictionaryAndSnippets(
-                    LocalTranscriptCleaner.cleanLocally(rawText),
-                    dictionary,
-                    snippets
-                )
-                val needsRomanTranslit = settings.hinglishScript == HinglishScript.ROMAN &&
-                    LocalTranscriptCleaner.containsDevanagari(localCleaned)
-
                 if (!needsRomanTranslit || apiKey.isBlank()) {
                     // Zero LLM tokens used!
-                    localCleaned
+                    buildSafeLocalText(stripFillers = true)
                 } else {
                     onStatusUpdate("Converting script...")
                     val cleanupResult = executeWithRetry(
@@ -206,7 +256,7 @@ class DictationPipeline(
                             model = settings.cleanupModel,
                             rawTranscript = rawText,
                             mode = settings.dictationMode,
-                            hinglishScript = settings.hinglishScript,
+                            hinglishScript = effectiveScript,
                             detectedLanguage = detectedLang,
                             dictionary = dictionary,
                             snippets = snippets,
@@ -214,12 +264,8 @@ class DictationPipeline(
                         )
                     }
                     when (cleanupResult) {
-                        is ApiResult.Success -> SnippetExpander.applyDictionaryAndSnippets(
-                            cleanupResult.data,
-                            dictionary,
-                            snippets
-                        )
-                        is ApiResult.Failure -> localCleaned
+                        is ApiResult.Success -> pickValidatedCleanup(cleanupResult.data, stripFillersFallback = true)
+                        is ApiResult.Failure -> buildSafeLocalText(stripFillers = true)
                     }
                 }
             }
@@ -229,11 +275,7 @@ class DictationPipeline(
             DictationMode.TRANSLATE_TO_ENGLISH -> {
                 if (apiKey.isBlank()) {
                     if (settings.dictationMode != DictationMode.TRANSLATE_TO_ENGLISH) {
-                        SnippetExpander.applyDictionaryAndSnippets(
-                            LocalTranscriptCleaner.cleanLocally(rawText),
-                            dictionary,
-                            snippets
-                        )
+                        buildSafeLocalText(stripFillers = true)
                     } else {
                         return PipelineOutcome.FailedSavedAudio(null, ApiError.MissingApiKey, null)
                     }
@@ -248,7 +290,7 @@ class DictationPipeline(
                             model = settings.cleanupModel,
                             rawTranscript = rawText,
                             mode = settings.dictationMode,
-                            hinglishScript = settings.hinglishScript,
+                            hinglishScript = effectiveScript,
                             detectedLanguage = detectedLang,
                             dictionary = dictionary,
                             snippets = snippets,
@@ -257,19 +299,21 @@ class DictationPipeline(
                     }
 
                     when (cleanupResult) {
-                        is ApiResult.Success -> SnippetExpander.applyDictionaryAndSnippets(
-                            cleanupResult.data,
-                            dictionary,
-                            snippets
-                        )
-                        is ApiResult.Failure -> {
-                            if (settings.dictationMode != DictationMode.TRANSLATE_TO_ENGLISH) {
-                                // Never lose user's dictation if optional tone-polish hits rate limit/404
+                        is ApiResult.Success -> {
+                            if (settings.dictationMode == DictationMode.TRANSLATE_TO_ENGLISH) {
                                 SnippetExpander.applyDictionaryAndSnippets(
-                                    LocalTranscriptCleaner.cleanLocally(rawText),
+                                    cleanupResult.data,
                                     dictionary,
                                     snippets
                                 )
+                            } else {
+                                pickValidatedCleanup(cleanupResult.data, stripFillersFallback = true)
+                            }
+                        }
+                        is ApiResult.Failure -> {
+                            if (settings.dictationMode != DictationMode.TRANSLATE_TO_ENGLISH) {
+                                // Never lose user's dictation if optional tone-polish hits rate limit/404
+                                buildSafeLocalText(stripFillers = true)
                             } else if (audioFileToDelete != null) {
                                 val savedId = persistPendingFailure(
                                     existingId = existingPendingHistoryId,
@@ -308,7 +352,7 @@ class DictationPipeline(
             rawTranscript = rawText,
             finalText = finalText,
             mode = settings.dictationMode.name,
-            hinglishScript = settings.hinglishScript.name,
+            hinglishScript = effectiveScript.name,
             detectedLanguage = detectedLang,
             targetAppPackage = targetAppPackage,
             targetAppLabel = targetAppLabel,

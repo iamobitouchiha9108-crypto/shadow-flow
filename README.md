@@ -2,14 +2,14 @@
 
 **Shadow Flow** is a native Kotlin Android app for AI voice dictation that works inside any app (WhatsApp, Gmail, Chrome, Slack, Notes, etc.), with a floating mic bubble, cloud Whisper speech-to-text, AI cleanup, Hinglish Roman/Devanagari switching, personal dictionary, voice snippets, and encrypted on-device API key storage.
 
-## Direct APK Download (`v1.3.0` — Hands-Free, `"Hey Shadow"`, Bubble & API Fixes)
+## Direct APK Download (`v1.4.0` — Verbatim Hinglish Fix, Speech Language Selector & Anti-Translation Guard)
 
 | Edition | Purpose | Direct Download |
 | --- | --- | --- |
-| **`ShadowFlow-direct-release.apk`** | **Recommended** (Voice Keyboard IME, **NO** `BIND_ACCESSIBILITY_SERVICE`, Play Protect fraud-block safe) | [Download v1.3.0 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.3.0/ShadowFlow-direct-release.apk) |
-| **`ShadowFlow-accessibility-release.apk`** | Optional (Accessibility Service edition — auto-types & opens keyboard across WhatsApp/Gboard/any app) | [Download v1.3.0 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.3.0/ShadowFlow-accessibility-release.apk) |
+| **`ShadowFlow-direct-release.apk`** | **Recommended** (Voice Keyboard IME, **NO** `BIND_ACCESSIBILITY_SERVICE`, Play Protect fraud-block safe) | [Download v1.4.0 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.4.0/ShadowFlow-direct-release.apk) |
+| **`ShadowFlow-accessibility-release.apk`** | Optional (Accessibility Service edition — auto-types & opens keyboard across WhatsApp/Gboard/any app) | [Download v1.4.0 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.4.0/ShadowFlow-accessibility-release.apk) |
 
-*(Upgrading from `v1.1.x` / `v1.2.0`? Those earlier CI builds used ephemeral signing keys, so uninstall the older build once before installing `v1.3.0`; `v1.3.0+` uses a persistent release key so future updates install in-place.)*
+*(Upgrading from `v1.3.0` installs directly in-place; if you are still on older `v1.1.x` / `v1.2.0` ephemeral CI builds, uninstall the older build once before installing `v1.4.0`.)*
 
 ---
 

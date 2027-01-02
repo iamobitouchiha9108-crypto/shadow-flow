@@ -85,4 +85,33 @@ class VoiceCommandAndCleanerTest {
         )
         assertFalse(err.userMessage.contains(": null"))
     }
+
+    @Test
+    fun `HinglishTransliterator converts Devanagari Hinglish verbatim and detects English translation`() {
+        val converted = com.shadowflow.app.domain.HinglishTransliterator.toRomanHinglish(
+            "अभी भी प्रॉपर्ली वर्क नहीं कर रहा है, मैं हिंग्लिश में बोल रहा हूँ तो वो इंग्लिश में कर रहा है।"
+        )
+        assertEquals(
+            "abhi bhi properly work nahi kar raha hai, main Hinglish me bol raha hu to wo English me kar raha hai.",
+            converted
+        )
+
+        val ditto = com.shadowflow.app.domain.HinglishTransliterator.toRomanHinglish(
+            "डिटो सेम टू सेम व्हाट्सएप पर कीबोर्ड खोलो"
+        )
+        assertEquals("ditto same to same WhatsApp par keyboard kholo", ditto)
+
+        assertTrue(
+            com.shadowflow.app.domain.HinglishTransliterator.looksLikeUnauthorizedEnglishTranslation(
+                "मैं हिंग्लिश में बोल रहा हूँ तो वो इंग्लिश में कर रहा है",
+                "I am speaking in Hinglish so it is doing it in English"
+            )
+        )
+        assertFalse(
+            com.shadowflow.app.domain.HinglishTransliterator.looksLikeUnauthorizedEnglishTranslation(
+                "मैं हिंग्लिश में बोल रहा हूँ तो वो इंग्लिश में कर रहा है",
+                "main Hinglish me bol raha hu to wo English me kar raha hai"
+            )
+        )
+    }
 }

@@ -208,7 +208,7 @@ class OverlayBubbleService : Service() {
 
         modeChip.setOnClickListener {
             serviceScope.launch {
-                val nextMode = currentSettings.dictationMode.next()
+                val nextMode = currentSettings.dictationMode.nextNonTranslate()
                 app.preferencesRepository.setDictationMode(nextMode)
                 vibrateLight()
             }
@@ -216,12 +216,12 @@ class OverlayBubbleService : Service() {
 
         modeChip.setOnLongClickListener {
             serviceScope.launch {
-                val nextScript = currentSettings.hinglishScript.toggle()
-                app.preferencesRepository.setHinglishScript(nextScript)
+                val nextLang = currentSettings.speechLanguage.next()
+                app.preferencesRepository.setSpeechLanguage(nextLang)
                 vibrateLight()
                 Toast.makeText(
                     this@OverlayBubbleService,
-                    "Hinglish script: ${nextScript.displayName}",
+                    "Speech language: ${nextLang.displayName}",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -769,7 +769,7 @@ class OverlayBubbleService : Service() {
                     layoutParams.x = settings.bubbleX
                     layoutParams.y = settings.bubbleY
                 }
-                modeChip.text = "${settings.dictationMode.shortLabel} • ${settings.hinglishScript.shortLabel}"
+                modeChip.text = formatModeChipText(settings)
                 if (wakeChanged) {
                     syncWakeListenerState()
                 }
@@ -828,8 +828,20 @@ class OverlayBubbleService : Service() {
         }
     }
 
+    private fun formatModeChipText(settings: UserSettings): String {
+        return if (settings.dictationMode == com.shadowflow.app.data.model.DictationMode.TRANSLATE_TO_ENGLISH) {
+            "Translating→EN"
+        } else {
+            val langBadge = when (settings.speechLanguage) {
+                com.shadowflow.app.data.model.SpeechLanguage.AUTO -> settings.hinglishScript.shortLabel
+                else -> settings.speechLanguage.shortLabel
+            }
+            "${settings.dictationMode.shortLabel} • $langBadge"
+        }
+    }
+
     private fun renderBubbleState(state: BubbleUiState) {
-        modeChip.text = "${currentSettings.dictationMode.shortLabel} • ${currentSettings.hinglishScript.shortLabel}"
+        modeChip.text = formatModeChipText(currentSettings)
         when (state) {
             is BubbleUiState.Idle -> {
                 bubbleContainer.setBackgroundResource(R.drawable.bg_bubble_idle)

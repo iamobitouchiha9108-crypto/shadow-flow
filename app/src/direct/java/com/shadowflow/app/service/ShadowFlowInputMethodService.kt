@@ -73,7 +73,7 @@ class ShadowFlowInputMethodService : InputMethodService() {
         imeScope.launch {
             app.preferencesRepository.settingsFlow.collect { s ->
                 currentSettings = s
-                imeModeChip?.text = "${s.dictationMode.shortLabel} • ${s.hinglishScript.shortLabel}"
+                imeModeChip?.text = formatModeBadge(s)
             }
         }
         imeScope.launch {
@@ -110,18 +110,18 @@ class ShadowFlowInputMethodService : InputMethodService() {
         imeRetryBtn = view.findViewById(R.id.imeRetryBtn)
         imeUndoBtn = view.findViewById(R.id.imeUndoBtn)
 
-        imeModeChip?.text = "${currentSettings.dictationMode.shortLabel} • ${currentSettings.hinglishScript.shortLabel}"
+        imeModeChip?.text = formatModeBadge(currentSettings)
 
         imeModeChip?.setOnClickListener {
             imeScope.launch {
-                app.preferencesRepository.setDictationMode(currentSettings.dictationMode.next())
+                app.preferencesRepository.setDictationMode(currentSettings.dictationMode.nextNonTranslate())
             }
         }
         imeModeChip?.setOnLongClickListener {
             imeScope.launch {
-                val next = currentSettings.hinglishScript.toggle()
-                app.preferencesRepository.setHinglishScript(next)
-                Toast.makeText(this@ShadowFlowInputMethodService, "Hinglish: ${next.displayName}", Toast.LENGTH_SHORT).show()
+                val next = currentSettings.speechLanguage.next()
+                app.preferencesRepository.setSpeechLanguage(next)
+                Toast.makeText(this@ShadowFlowInputMethodService, "Speech: ${next.displayName}", Toast.LENGTH_SHORT).show()
             }
             true
         }
@@ -390,7 +390,7 @@ class ShadowFlowInputMethodService : InputMethodService() {
             currentSettings.handsFreeAutoSend -> "Speak — auto-types on pause"
             else -> "Listening..."
         }
-        imeSubText?.text = "${currentSettings.dictationMode.displayName} • ${currentSettings.hinglishScript.shortLabel}"
+        imeSubText?.text = "${currentSettings.dictationMode.displayName} • ${currentSettings.speechLanguage.shortLabel}"
     }
 
     private fun stopAndProcess() {
@@ -530,7 +530,19 @@ class ShadowFlowInputMethodService : InputMethodService() {
         imeWaveform?.visibility = View.GONE
         imeRetryBtn?.visibility = View.GONE
         imeStatusText?.text = status ?: "Tap or hold mic to dictate"
-        imeSubText?.text = "Hindi • English • Hinglish auto-detect"
+        imeSubText?.text = "Speech: ${currentSettings.speechLanguage.shortLabel} • Mode: ${currentSettings.dictationMode.shortLabel}"
+    }
+
+    private fun formatModeBadge(settings: UserSettings): String {
+        return if (settings.dictationMode == com.shadowflow.app.data.model.DictationMode.TRANSLATE_TO_ENGLISH) {
+            "Translating→EN"
+        } else {
+            val langBadge = when (settings.speechLanguage) {
+                com.shadowflow.app.data.model.SpeechLanguage.AUTO -> settings.hinglishScript.shortLabel
+                else -> settings.speechLanguage.shortLabel
+            }
+            "${settings.dictationMode.shortLabel} • $langBadge"
+        }
     }
 
     private fun resolveAppLabel(pkg: String): String {

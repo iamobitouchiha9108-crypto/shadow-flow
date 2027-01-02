@@ -50,6 +50,7 @@ import com.shadowflow.app.data.local.UserSettings
 import com.shadowflow.app.data.model.DictationHistoryItem
 import com.shadowflow.app.data.model.DictationMode
 import com.shadowflow.app.data.model.HinglishScript
+import com.shadowflow.app.data.model.SpeechLanguage
 import com.shadowflow.app.ui.DictationStats
 import com.shadowflow.app.ui.PermissionSnapshot
 import com.shadowflow.app.ui.theme.AmberWarn
@@ -83,6 +84,7 @@ fun HomeScreen(
     onOpenApiKeySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onSelectMode: (DictationMode) -> Unit,
+    onSelectSpeechLanguage: (SpeechLanguage) -> Unit,
     onSelectScript: (HinglishScript) -> Unit,
     onRetryItem: (DictationHistoryItem) -> Unit,
     onDeletePending: (DictationHistoryItem) -> Unit,
@@ -345,7 +347,7 @@ fun HomeScreen(
             }
         }
 
-        // Dictation Mode & Hinglish Script
+        // Dictation Mode & Speech Language
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -355,6 +357,31 @@ fun HomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Text(
+                text = "Speech Language (What You Speak)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpeechLanguage.entries.forEach { lang ->
+                    FilterChip(
+                        selected = settings.speechLanguage == lang,
+                        onClick = { onSelectSpeechLanguage(lang) },
+                        label = { Text(lang.displayName) }
+                    )
+                }
+            }
+            Text(
+                text = settings.speechLanguage.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = CyanGlow
+            )
+
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = "Dictation Mode",
                 style = MaterialTheme.typography.titleSmall,
@@ -378,6 +405,33 @@ fun HomeScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
+
+            if (settings.dictationMode == DictationMode.TRANSLATE_TO_ENGLISH) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AmberWarn.copy(alpha = 0.14f))
+                        .border(1.dp, AmberWarn.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Translate to English is ON — your Hinglish/Hindi speech is being converted into English.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AmberWarn
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onSelectSpeechLanguage(SpeechLanguage.HINGLISH)
+                            onSelectMode(DictationMode.RAW)
+                        }
+                    ) {
+                        Text("Switch to Exact Hinglish (Raw)")
+                    }
+                }
+            }
 
             Spacer(Modifier.height(4.dp))
             Text(
