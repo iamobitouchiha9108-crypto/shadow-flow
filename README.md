@@ -2,12 +2,12 @@
 
 **Shadow Flow** is a native Kotlin Android app for AI voice dictation that works inside any app (WhatsApp, Gmail, Chrome, Slack, Notes, etc.), with a floating mic bubble, cloud Whisper speech-to-text, AI cleanup, Hinglish Roman/Devanagari switching, personal dictionary, voice snippets, and encrypted on-device API key storage.
 
-## Direct APK Download (`v1.1.1` — Groq GPT-OSS Fix)
+## Direct APK Download (`v1.2.0` — Hands-Free, `"Hey Shadow"` & Token Saver)
 
 | Edition | Purpose | Direct Download |
 | --- | --- | --- |
-| **`ShadowFlow-direct-release.apk`** | **Recommended** (Voice Keyboard IME, **NO** `BIND_ACCESSIBILITY_SERVICE`, Play Protect fraud-block fix) | [Download v1.1.1 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.1.1/ShadowFlow-direct-release.apk) |
-| **`ShadowFlow-accessibility-release.apk`** | Optional (Accessibility Service edition — keeps Gboard/Samsung Keyboard active) | [Download v1.1.1 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.1.1/ShadowFlow-accessibility-release.apk) |
+| **`ShadowFlow-direct-release.apk`** | **Recommended** (Voice Keyboard IME, **NO** `BIND_ACCESSIBILITY_SERVICE`, Play Protect fraud-block safe) | [Download v1.2.0 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.2.0/ShadowFlow-direct-release.apk) |
+| **`ShadowFlow-accessibility-release.apk`** | Optional (Accessibility Service edition — auto-types & opens keyboard across WhatsApp/Gboard/any app) | [Download v1.2.0 APK](https://github.com/iamobitouchiha9108-crypto/shadow-flow/releases/download/v1.2.0/ShadowFlow-accessibility-release.apk) |
 
 ---
 

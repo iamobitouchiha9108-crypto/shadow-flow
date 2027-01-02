@@ -82,7 +82,7 @@ class DictationPipeline(
 
         val dictionary = dictionaryDao.getAll()
         val snippets = snippetDao.getAll()
-        val whisperPrompt = PromptBuilder.buildWhisperHint(dictionary)
+        val whisperPrompt = PromptBuilder.buildWhisperHint(dictionary, settings.hinglishScript)
 
         onStatusUpdate("Transcribing...")
         val whisperResult = executeWithRetry(
@@ -121,50 +121,105 @@ class DictationPipeline(
         val rawText = transcription.text
         val detectedLang = transcription.detectedLanguage
 
-        val finalText = if (settings.dictationMode == DictationMode.RAW) {
-            SnippetExpander.applyDictionaryAndSnippets(rawText, dictionary, snippets)
-        } else {
-            onStatusUpdate("Polishing (${settings.dictationMode.shortLabel})...")
-            val cleanupResult = executeWithRetry(
-                onRetry = { attempt, max -> onStatusUpdate("Cleanup retry ($attempt/$max)...") }
-            ) {
-                cleanupClient.cleanup(
-                    provider = settings.provider,
-                    apiKey = apiKey,
-                    model = settings.cleanupModel,
-                    rawTranscript = rawText,
-                    mode = settings.dictationMode,
-                    hinglishScript = settings.hinglishScript,
-                    detectedLanguage = detectedLang,
-                    dictionary = dictionary,
-                    snippets = snippets,
-                    baseUrlOverride = baseUrlOverride
-                )
+        val finalText = when (settings.dictationMode) {
+            DictationMode.RAW -> {
+                SnippetExpander.applyDictionaryAndSnippets(rawText, dictionary, snippets)
             }
 
-            when (cleanupResult) {
-                is ApiResult.Success -> SnippetExpander.applyDictionaryAndSnippets(
-                    cleanupResult.data,
+            DictationMode.CLEAN -> {
+                val localCleaned = SnippetExpander.applyDictionaryAndSnippets(
+                    LocalTranscriptCleaner.cleanLocally(rawText),
                     dictionary,
                     snippets
                 )
-                is ApiResult.Failure -> {
-                    // Preserve raw text so user doesn't lose audio or wait in vain if cleanup failed transiently
-                    val savedId = persistPendingFailure(
-                        existingId = existingPendingHistoryId,
-                        settings = settings,
-                        targetAppPackage = targetAppPackage,
-                        targetAppLabel = targetAppLabel,
-                        durationMs = durationMs,
-                        audioFilePath = audioFile.absolutePath,
-                        error = cleanupResult.error,
-                        rawTranscript = rawText
+                val needsRomanTranslit = settings.hinglishScript == HinglishScript.ROMAN &&
+                    LocalTranscriptCleaner.containsDevanagari(localCleaned)
+
+                if (!needsRomanTranslit) {
+                    // Zero LLM tokens used!
+                    localCleaned
+                } else {
+                    onStatusUpdate("Converting script...")
+                    val cleanupResult = executeWithRetry(
+                        onRetry = { attempt, max -> onStatusUpdate("Cleanup retry ($attempt/$max)...") }
+                    ) {
+                        cleanupClient.cleanup(
+                            provider = settings.provider,
+                            apiKey = apiKey,
+                            model = settings.cleanupModel,
+                            rawTranscript = rawText,
+                            mode = settings.dictationMode,
+                            hinglishScript = settings.hinglishScript,
+                            detectedLanguage = detectedLang,
+                            dictionary = dictionary,
+                            snippets = snippets,
+                            baseUrlOverride = baseUrlOverride
+                        )
+                    }
+                    when (cleanupResult) {
+                        is ApiResult.Success -> SnippetExpander.applyDictionaryAndSnippets(
+                            cleanupResult.data,
+                            dictionary,
+                            snippets
+                        )
+                        is ApiResult.Failure -> localCleaned
+                    }
+                }
+            }
+
+            DictationMode.FORMAL,
+            DictationMode.CASUAL,
+            DictationMode.TRANSLATE_TO_ENGLISH -> {
+                onStatusUpdate("Polishing (${settings.dictationMode.shortLabel})...")
+                val cleanupResult = executeWithRetry(
+                    onRetry = { attempt, max -> onStatusUpdate("Cleanup retry ($attempt/$max)...") }
+                ) {
+                    cleanupClient.cleanup(
+                        provider = settings.provider,
+                        apiKey = apiKey,
+                        model = settings.cleanupModel,
+                        rawTranscript = rawText,
+                        mode = settings.dictationMode,
+                        hinglishScript = settings.hinglishScript,
+                        detectedLanguage = detectedLang,
+                        dictionary = dictionary,
+                        snippets = snippets,
+                        baseUrlOverride = baseUrlOverride
                     )
-                    return PipelineOutcome.FailedSavedAudio(
-                        historyId = savedId,
-                        error = cleanupResult.error,
-                        audioFilePath = audioFile.absolutePath
+                }
+
+                when (cleanupResult) {
+                    is ApiResult.Success -> SnippetExpander.applyDictionaryAndSnippets(
+                        cleanupResult.data,
+                        dictionary,
+                        snippets
                     )
+                    is ApiResult.Failure -> {
+                        if (settings.dictationMode != DictationMode.TRANSLATE_TO_ENGLISH) {
+                            // Never lose user's dictation if optional tone-polish hits rate limit/404
+                            SnippetExpander.applyDictionaryAndSnippets(
+                                LocalTranscriptCleaner.cleanLocally(rawText),
+                                dictionary,
+                                snippets
+                            )
+                        } else {
+                            val savedId = persistPendingFailure(
+                                existingId = existingPendingHistoryId,
+                                settings = settings,
+                                targetAppPackage = targetAppPackage,
+                                targetAppLabel = targetAppLabel,
+                                durationMs = durationMs,
+                                audioFilePath = audioFile.absolutePath,
+                                error = cleanupResult.error,
+                                rawTranscript = rawText
+                            )
+                            return PipelineOutcome.FailedSavedAudio(
+                                historyId = savedId,
+                                error = cleanupResult.error,
+                                audioFilePath = audioFile.absolutePath
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -46,9 +46,13 @@ class WavRecorder(private val context: Context) {
     private var pcmStream: ByteArrayOutputStream? = null
     private var startTimeMs: Long = 0L
     private var peakEnergy: Float = 0f
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
     @SuppressLint("MissingPermission")
-    fun startRecording(): Boolean {
+    fun startRecording(
+        autoStopSilenceMs: Long = 0L,
+        onSilencePause: (() -> Unit)? = null
+    ): Boolean {
         if (_isRecording.value) return true
 
         val minBufSize = AudioRecord.getMinBufferSize(
@@ -84,6 +88,10 @@ class WavRecorder(private val context: Context) {
             val bars = ArrayDeque<Float>(BAR_COUNT).apply {
                 repeat(BAR_COUNT) { addLast(0.08f) }
             }
+            var speechMs = 0L
+            var silenceStreakMs = 0L
+            var silenceTriggered = false
+            val frameMs = (FRAME_SAMPLES * 1000L) / SAMPLE_RATE
 
             while (isActive && _isRecording.value) {
                 val read = record.read(shortBuf, 0, shortBuf.size)
@@ -101,10 +109,27 @@ class WavRecorder(private val context: Context) {
                     val level = AudioWaveformAnalyzer.computeNormalizedRms(shortBuf, read)
                     if (level > peakEnergy) peakEnergy = level
 
+                    if (level >= 0.015f) {
+                        speechMs += frameMs
+                        silenceStreakMs = 0L
+                    } else if (speechMs >= 250L) {
+                        silenceStreakMs += frameMs
+                    }
+
                     bars.removeFirst()
                     bars.addLast(level.coerceAtLeast(0.06f))
                     _waveformBars.value = bars.toList()
                     _elapsedMs.value = System.currentTimeMillis() - startTimeMs
+
+                    if (autoStopSilenceMs > 0L &&
+                        !silenceTriggered &&
+                        speechMs >= 280L &&
+                        silenceStreakMs >= autoStopSilenceMs
+                    ) {
+                        silenceTriggered = true
+                        onSilencePause?.let { cb -> mainHandler.post(cb) }
+                        break
+                    }
                 }
             }
         }

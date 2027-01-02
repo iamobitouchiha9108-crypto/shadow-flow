@@ -46,6 +46,10 @@ object TextInsertionBridge {
         return ShadowFlowAccessibilityService.instance?.insertDictatedText(text)
     }
 
+    fun openKeyboardInActiveApp(context: Context): Boolean {
+        return ShadowFlowAccessibilityService.instance?.focusEditableFieldAndOpenKeyboard() == true
+    }
+
     fun undoLastInsert(record: UndoRecord): Boolean {
         return ShadowFlowAccessibilityService.instance?.undoLastInsert(record) == true
     }

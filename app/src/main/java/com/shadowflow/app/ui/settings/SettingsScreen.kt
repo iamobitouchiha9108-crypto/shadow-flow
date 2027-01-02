@@ -68,7 +68,8 @@ fun SettingsScreen(
     onClearApiKey: (AiProvider) -> Unit,
     onSelectVisibilityMode: (BubbleVisibilityMode) -> Unit,
     onSetHapticFeedback: (Boolean) -> Unit,
-    onReopenOnboarding: () -> Unit
+    onReopenOnboarding: () -> Unit,
+    onOpenBatterySettings: () -> Unit
 ) {
     var apiKeyDraft by remember(settings.provider) { mutableStateOf("") }
     var revealKey by remember { mutableStateOf(false) }
@@ -136,6 +137,11 @@ fun SettingsScreen(
                     )
                 }
             }
+            Text(
+                text = "Token Saver: Raw & Clean modes run locally with 0 LLM tokens unless Devanagari→Roman conversion is needed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = EmeraldReady
+            )
         }
 
         // Encrypted API Key Card
@@ -288,6 +294,13 @@ fun SettingsScreen(
                     onCheckedChange = onSetHapticFeedback
                 )
             }
+        }
+
+        OutlinedButton(
+            onClick = onOpenBatterySettings,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Background Reliability (Allow Unrestricted Battery)", color = CyanGlow)
         }
 
         OutlinedButton(

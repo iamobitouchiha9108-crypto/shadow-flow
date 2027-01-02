@@ -88,7 +88,11 @@ fun HomeScreen(
     onUndoLastInsert: () -> Unit,
     onToggleInAppDictation: () -> Unit,
     onPlaygroundTextChange: (String) -> Unit,
-    onCopyPlayground: () -> Unit
+    onCopyPlayground: () -> Unit,
+    onSetHandsFreeAutoSend: (Boolean) -> Unit,
+    onSetHandsFreeContinuous: (Boolean) -> Unit,
+    onSetWakeWordEnabled: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -161,10 +165,16 @@ fun HomeScreen(
                     label = if (hasSavedKey) "${settings.provider.name} Key Encrypted" else "API Key Missing",
                     ok = hasSavedKey
                 )
+                if (!permissions.isBatteryUnrestricted) {
+                    StatusBadge(label = "Battery Restricted", ok = false)
+                }
             }
 
-            if (!permissions.allCoreGranted || !hasSavedKey) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!permissions.allCoreGranted || !hasSavedKey || !permissions.isBatteryUnrestricted) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (!permissions.allCoreGranted) {
                         Button(
                             onClick = if (!permissions.hasAccessibilityPermission && permissions.hasMicPermission && permissions.hasOverlayPermission) {
@@ -183,6 +193,11 @@ fun HomeScreen(
                             Text("Add API Key")
                         }
                     }
+                    if (!permissions.isBatteryUnrestricted) {
+                        OutlinedButton(onClick = onOpenBatterySettings) {
+                            Text("Allow Unrestricted Battery")
+                        }
+                    }
                 }
             }
 
@@ -195,6 +210,73 @@ fun HomeScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("Undo Last Dictation Insert")
                 }
+            }
+        }
+
+        // Hands-Free & Hey Shadow Voice Commands
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(ObsidianCard)
+                .border(1.dp, SubtleBorder, RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Hands-Free & \"Hey Shadow\"",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-Send on Pause", fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Text("Automatically stops & types when you pause speaking", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                Switch(
+                    checked = settings.handsFreeAutoSend,
+                    onCheckedChange = onSetHandsFreeAutoSend
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Continuous Hands-Free Loop", fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Text("Keeps listening after each sentence (or double-tap bubble)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                Switch(
+                    checked = settings.handsFreeContinuous,
+                    onCheckedChange = onSetHandsFreeContinuous
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("\"Hey Shadow\" Wake Mode (0 Tokens)", fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Text(
+                        "Say \"Hey Shadow WhatsApp kholo\", \"WhatsApp par keyboard kholo\", or \"Hey Shadow\" to type. (Android blocks unlocking screen PIN/password.)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                Switch(
+                    checked = settings.wakeWordEnabled,
+                    onCheckedChange = onSetWakeWordEnabled
+                )
             }
         }
 

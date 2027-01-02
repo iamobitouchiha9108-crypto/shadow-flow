@@ -43,6 +43,15 @@ object TextInsertionBridge {
         return ShadowFlowInputMethodService.instance?.insertDictatedText(text)
     }
 
+    fun openKeyboardInActiveApp(context: Context): Boolean {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+        if (ShadowFlowInputMethodService.instance == null) {
+            imm.showInputMethodPicker()
+            return false
+        }
+        return true
+    }
+
     fun undoLastInsert(record: UndoRecord): Boolean {
         return ShadowFlowInputMethodService.instance?.undoLastInsert(record) == true
     }

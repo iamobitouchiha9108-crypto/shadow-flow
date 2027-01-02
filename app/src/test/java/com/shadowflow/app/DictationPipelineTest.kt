@@ -118,6 +118,7 @@ class DictationPipelineTest {
         prefs.setHinglishScript(HinglishScript.ROMAN)
 
         // First whisper request fails 503, second succeeds, third is cleanup
+        prefs.setDictationMode(DictationMode.FORMAL)
         server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"message":"Busy"}}"""))
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
@@ -176,11 +177,6 @@ class DictationPipelineTest {
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """{"text":"Please send the invoice by Friday.","language":"en"}"""
-            )
-        )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"choices":[{"message":{"content":"Please send the invoice by Friday."}}]}"""
             )
         )
 
@@ -245,6 +241,32 @@ class DictationPipelineTest {
     }
 
     @Test
+    fun `clean mode uses zero LLM tokens for Roman Hinglish and strips fillers locally`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_clean_token")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setDictationMode(DictationMode.CLEAN)
+        prefs.setHinglishScript(HinglishScript.ROMAN)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"Um main aa raha hoon, uh wait.","language":"hi"}"""
+            )
+        )
+
+        val audio = createTempWavFile()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1400L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("Main aa raha hoon, wait.", outcome.finalText)
+        assertEquals(1, server.requestCount) // 0 LLM tokens burned!
+    }
+
+    @Test
     fun `short or silent audio is rejected immediately without calling API`() = runTest {
         fakeVault.saveApiKey(AiProvider.GROQ, "dummy_short_token")
         val audio = createTempWavFile()
@@ -300,6 +322,7 @@ class DictationPipelineTest {
         assertEquals("openai/gpt-oss-120b", json.getString("model"))
         assertEquals("low", json.getString("reasoning_effort"))
         assertFalse(json.getBoolean("include_reasoning"))
+        assertEquals(320, json.getInt("max_completion_tokens"))
     }
 
     @Test
@@ -307,7 +330,7 @@ class DictationPipelineTest {
         fakeVault.saveApiKey(AiProvider.GROQ, "dummy_fallback_token")
         prefs.setProvider(AiProvider.GROQ)
         prefs.setCleanupModel("qwen/qwen3.8-27b")
-        prefs.setDictationMode(DictationMode.CLEAN)
+        prefs.setDictationMode(DictationMode.FORMAL)
 
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(

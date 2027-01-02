@@ -70,8 +70,8 @@ enum class AiProvider(
         baseUrl = "https://api.groq.com/openai/v1",
         defaultWhisperModel = "whisper-large-v3-turbo",
         whisperModels = listOf("whisper-large-v3-turbo", "whisper-large-v3"),
-        defaultCleanupModel = "openai/gpt-oss-120b",
-        cleanupModels = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"),
+        defaultCleanupModel = "openai/gpt-oss-20b",
+        cleanupModels = listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"),
         keyHint = "gsk_..."
     ),
     OPENAI(

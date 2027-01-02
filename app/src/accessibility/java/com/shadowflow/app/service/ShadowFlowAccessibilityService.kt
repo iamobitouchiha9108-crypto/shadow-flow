@@ -93,6 +93,9 @@ class ShadowFlowAccessibilityService : AccessibilityService() {
         }
 
         val targetNode = findFocusedEditableNode(currentWindows)
+            ?: findAnyEditableNode(currentWindows)?.also {
+                it.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            }
         if (targetNode == null) {
             return InsertionOutcome.Failed("No active editable text field found.")
         }
@@ -286,6 +289,27 @@ class ShadowFlowAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun focusEditableFieldAndOpenKeyboard(): Boolean {
+        val currentWindows = try {
+            windows ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        val targetNode = findFocusedEditableNode(currentWindows)
+            ?: findAnyEditableNode(currentWindows)
+            ?: return false
+
+        if (TextInsertionLogic.isPasswordInput(targetNode.isPassword, targetNode.inputType)) {
+            return false
+        }
+
+        val focused = targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val clicked = targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        refreshWindowAndFocusState()
+        return focused || clicked || targetNode.isFocused
+    }
+
     private fun findFocusedEditableNode(windows: List<AccessibilityWindowInfo>): AccessibilityNodeInfo? {
         // 1. Standard active window input focus
         rootInActiveWindow?.let { root ->
@@ -298,27 +322,47 @@ class ShadowFlowAccessibilityService : AccessibilityService() {
         for (window in windows) {
             if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = window.root ?: continue
-            if (root.packageName?.toString() == packageName && !isOwnTestPadFocused(root)) {
-                // Allow Shadow Flow's own in-app test pad too!
-            }
             root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
                 if (isUsableInputNode(focused)) return focused
             }
-            findEditableRecursive(root, 0)?.let { return it }
+            findEditableRecursive(root, 0, requireFocused = true)?.let { return it }
         }
         return null
     }
 
-    private fun isOwnTestPadFocused(root: AccessibilityNodeInfo): Boolean {
-        return root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null
+    private fun findAnyEditableNode(windows: List<AccessibilityWindowInfo>): AccessibilityNodeInfo? {
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        rootInActiveWindow?.let { root ->
+            collectEditableNodes(root, 0, candidates)
+        }
+        if (candidates.isEmpty()) {
+            for (window in windows) {
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val root = window.root ?: continue
+                collectEditableNodes(root, 0, candidates)
+            }
+        }
+        // Prefer bottom-most visible editable field (e.g. WhatsApp/Telegram message box)
+        return candidates.lastOrNull()
     }
 
-    private fun findEditableRecursive(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
-        if (depth > 14) return null
-        if (node.isFocused && isUsableInputNode(node)) return node
+    private fun collectEditableNodes(node: AccessibilityNodeInfo, depth: Int, out: MutableList<AccessibilityNodeInfo>) {
+        if (depth > 16) return
+        if (node.isVisibleToUser && isUsableInputNode(node) && !TextInsertionLogic.isPasswordInput(node.isPassword, node.inputType)) {
+            out.add(node)
+        }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = findEditableRecursive(child, depth + 1)
+            collectEditableNodes(child, depth + 1, out)
+        }
+    }
+
+    private fun findEditableRecursive(node: AccessibilityNodeInfo, depth: Int, requireFocused: Boolean): AccessibilityNodeInfo? {
+        if (depth > 14) return null
+        if ((!requireFocused || node.isFocused) && isUsableInputNode(node)) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findEditableRecursive(child, depth + 1, requireFocused)
             if (found != null) return found
         }
         return null

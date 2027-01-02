@@ -29,7 +29,10 @@ data class UserSettings(
     val onboardingCompleted: Boolean = false,
     val hapticFeedback: Boolean = true,
     val bubbleX: Int = 24,
-    val bubbleY: Int = 420
+    val bubbleY: Int = 420,
+    val handsFreeAutoSend: Boolean = true,
+    val handsFreeContinuous: Boolean = false,
+    val wakeWordEnabled: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -56,7 +59,10 @@ class PreferencesRepository(private val context: Context) {
             onboardingCompleted = prefs[KEY_ONBOARDING_DONE] ?: false,
             hapticFeedback = prefs[KEY_HAPTICS] ?: true,
             bubbleX = prefs[KEY_BUBBLE_X] ?: 24,
-            bubbleY = prefs[KEY_BUBBLE_Y] ?: 420
+            bubbleY = prefs[KEY_BUBBLE_Y] ?: 420,
+            handsFreeAutoSend = prefs[KEY_HANDS_FREE_AUTO_SEND] ?: true,
+            handsFreeContinuous = prefs[KEY_HANDS_FREE_CONTINUOUS] ?: false,
+            wakeWordEnabled = prefs[KEY_WAKE_WORD_ENABLED] ?: false
         )
     }
 
@@ -102,6 +108,18 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[KEY_HAPTICS] = enabled }
     }
 
+    suspend fun setHandsFreeAutoSend(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_HANDS_FREE_AUTO_SEND] = enabled }
+    }
+
+    suspend fun setHandsFreeContinuous(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_HANDS_FREE_CONTINUOUS] = enabled }
+    }
+
+    suspend fun setWakeWordEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_WAKE_WORD_ENABLED] = enabled }
+    }
+
     suspend fun saveBubblePosition(x: Int, y: Int) {
         context.dataStore.edit {
             it[KEY_BUBBLE_X] = x
@@ -121,5 +139,8 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_HAPTICS = booleanPreferencesKey("haptics_enabled")
         private val KEY_BUBBLE_X = intPreferencesKey("bubble_x")
         private val KEY_BUBBLE_Y = intPreferencesKey("bubble_y")
+        private val KEY_HANDS_FREE_AUTO_SEND = booleanPreferencesKey("hands_free_auto_send")
+        private val KEY_HANDS_FREE_CONTINUOUS = booleanPreferencesKey("hands_free_continuous")
+        private val KEY_WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
     }
 }

@@ -163,6 +163,11 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
 
+    val openBatterySettings = {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        context.startActivity(intent)
+    }
+
     Scaffold(
         containerColor = ObsidianBg,
         topBar = {
@@ -237,7 +242,17 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
                     onUndoLastInsert = viewModel::undoLastInsert,
                     onToggleInAppDictation = viewModel::toggleInAppDictation,
                     onPlaygroundTextChange = viewModel::updatePlaygroundText,
-                    onCopyPlayground = { viewModel.copyTextToClipboard(playgroundText) }
+                    onCopyPlayground = { viewModel.copyTextToClipboard(playgroundText) },
+                    onSetHandsFreeAutoSend = viewModel::setHandsFreeAutoSend,
+                    onSetHandsFreeContinuous = viewModel::setHandsFreeContinuous,
+                    onSetWakeWordEnabled = { enabled ->
+                        if (enabled && !permissions.hasMicPermission) {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            viewModel.setWakeWordEnabled(enabled)
+                        }
+                    },
+                    onOpenBatterySettings = openBatterySettings
                 )
                 1 -> LibraryScreen(
                     dictionaryEntries = dictionaryEntries,
@@ -268,7 +283,8 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
                     onClearApiKey = viewModel::clearApiKey,
                     onSelectVisibilityMode = viewModel::setBubbleVisibilityMode,
                     onSetHapticFeedback = viewModel::setHapticFeedback,
-                    onReopenOnboarding = viewModel::reopenOnboarding
+                    onReopenOnboarding = viewModel::reopenOnboarding,
+                    onOpenBatterySettings = openBatterySettings
                 )
             }
         }

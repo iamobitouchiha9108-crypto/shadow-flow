@@ -88,6 +88,7 @@ class TextCleanupClient(
             put("model", model)
             put("temperature", 0.0)
             if (provider == AiProvider.GROQ) {
+                put("max_completion_tokens", 320)
                 when {
                     model.startsWith("openai/gpt-oss") -> {
                         put("reasoning_effort", "low")
@@ -98,6 +99,8 @@ class TextCleanupClient(
                         put("reasoning_format", "hidden")
                     }
                 }
+            } else {
+                put("max_tokens", 320)
             }
             put(
                 "messages",

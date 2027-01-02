@@ -42,7 +42,8 @@ data class PermissionSnapshot(
     val hasMicPermission: Boolean = false,
     val hasOverlayPermission: Boolean = false,
     val hasAccessibilityPermission: Boolean = false,
-    val hasNotificationPermission: Boolean = true
+    val hasNotificationPermission: Boolean = true,
+    val isBatteryUnrestricted: Boolean = true
 ) {
     val allCoreGranted: Boolean
         get() = hasMicPermission && hasOverlayPermission && hasAccessibilityPermission
@@ -146,11 +147,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             true
         }
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: true
         _permissions.value = PermissionSnapshot(
             hasMicPermission = mic,
             hasOverlayPermission = overlay,
             hasAccessibilityPermission = accessibility,
-            hasNotificationPermission = notif
+            hasNotificationPermission = notif,
+            isBatteryUnrestricted = batteryUnrestricted
         )
         _hasSavedKeyMap.value = refreshSavedKeyMap()
     }
@@ -207,6 +211,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setHapticFeedback(enabled: Boolean) {
         viewModelScope.launch { prefs.setHapticFeedback(enabled) }
+    }
+
+    fun setHandsFreeAutoSend(enabled: Boolean) {
+        viewModelScope.launch { prefs.setHandsFreeAutoSend(enabled) }
+    }
+
+    fun setHandsFreeContinuous(enabled: Boolean) {
+        viewModelScope.launch { prefs.setHandsFreeContinuous(enabled) }
+    }
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setWakeWordEnabled(enabled) }
     }
 
     fun completeOnboarding() {

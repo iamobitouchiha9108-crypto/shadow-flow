@@ -39,15 +39,21 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.shadowflow.app.R
 import com.shadowflow.app.ShadowFlowApp
+import com.shadowflow.app.audio.WakeWordListener
 import com.shadowflow.app.data.local.UserSettings
 import com.shadowflow.app.data.model.BubbleVisibilityMode
+import com.shadowflow.app.domain.LocalTranscriptCleaner
 import com.shadowflow.app.domain.PipelineOutcome
+import com.shadowflow.app.domain.SnippetExpander
+import com.shadowflow.app.domain.VoiceAction
+import com.shadowflow.app.domain.VoiceCommandRouter
 import com.shadowflow.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
@@ -61,6 +67,7 @@ class OverlayBubbleService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var overlayView: View
     private lateinit var layoutParams: WindowManager.LayoutParams
+    private lateinit var wakeWordListener: WakeWordListener
 
     private lateinit var bubbleContainer: FrameLayout
     private lateinit var bubbleIcon: ImageView
@@ -85,12 +92,24 @@ class OverlayBubbleService : Service() {
     private var startParamX = 0
     private var startParamY = 0
     private var longPressRunnable: Runnable? = null
+    private var lastTapMs = 0L
 
     override fun onCreate() {
         super.onCreate()
         app = application as ShadowFlowApp
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+
+        wakeWordListener = WakeWordListener(
+            context = this,
+            onVoiceAction = { action, _ -> handleVoiceAction(action) },
+            onAvailabilityError = { err ->
+                serviceScope.launch {
+                    app.preferencesRepository.setWakeWordEnabled(false)
+                }
+                Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+            }
+        )
 
         createNotificationChannel()
         promoteForeground(isRecording = false)
@@ -105,10 +124,11 @@ class OverlayBubbleService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        promoteForeground(isRecording = app.wavRecorder.isRecording.value)
+        promoteForeground(isRecording = app.wavRecorder.isRecording.value || currentSettings.wakeWordEnabled)
         when (intent?.action) {
             ACTION_STOP -> {
                 DictationStateBus.pendingOverlayStop = false
+                wakeWordListener.stop()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -123,6 +143,7 @@ class OverlayBubbleService : Service() {
 
     override fun onDestroy() {
         DictationStateBus.setOverlayRunning(false)
+        wakeWordListener.stop()
         app.wavRecorder.cancelRecording()
         activeProcessJob?.cancel()
         autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -200,9 +221,12 @@ class OverlayBubbleService : Service() {
         btnCancel.setOnClickListener {
             if (app.wavRecorder.isRecording.value) {
                 app.wavRecorder.cancelRecording()
-                promoteForeground(isRecording = false)
+            }
+            if (currentSettings.handsFreeContinuous) {
+                serviceScope.launch { app.preferencesRepository.setHandsFreeContinuous(false) }
             }
             DictationStateBus.setBubbleUiState(BubbleUiState.Idle)
+            syncWakeListenerState()
         }
     }
 
@@ -270,13 +294,36 @@ class OverlayBubbleService : Service() {
                     return
                 }
 
-                // Short tap: toggle recording
                 onBubbleTapped()
             }
         }
     }
 
     private fun onBubbleTapped() {
+        val now = System.currentTimeMillis()
+        val isDoubleTap = now - lastTapMs <= DOUBLE_TAP_MS
+        lastTapMs = now
+
+        if (isDoubleTap) {
+            serviceScope.launch {
+                val nextContinuous = !currentSettings.handsFreeContinuous
+                app.preferencesRepository.setHandsFreeContinuous(nextContinuous)
+                vibrateLight()
+                if (nextContinuous) {
+                    Toast.makeText(this@OverlayBubbleService, "Hands-Free Loop ON", Toast.LENGTH_SHORT).show()
+                    if (!app.wavRecorder.isRecording.value) {
+                        startVoiceCapture(isHold = false)
+                    }
+                } else {
+                    Toast.makeText(this@OverlayBubbleService, "Hands-Free Loop OFF", Toast.LENGTH_SHORT).show()
+                    if (app.wavRecorder.isRecording.value) {
+                        stopVoiceCaptureAndProcess()
+                    }
+                }
+            }
+            return
+        }
+
         when (val state = DictationStateBus.bubbleUiState.value) {
             is BubbleUiState.Recording -> {
                 stopVoiceCaptureAndProcess()
@@ -316,14 +363,31 @@ class OverlayBubbleService : Service() {
             return
         }
 
+        wakeWordListener.pauseForWhisper()
         promoteForeground(isRecording = true)
-        val started = app.wavRecorder.startRecording()
+
+        val autoSilenceMs = if (!isHold && (currentSettings.handsFreeAutoSend || currentSettings.handsFreeContinuous)) {
+            HANDS_FREE_SILENCE_STOP_MS
+        } else {
+            0L
+        }
+
+        val started = app.wavRecorder.startRecording(
+            autoStopSilenceMs = autoSilenceMs,
+            onSilencePause = {
+                if (app.wavRecorder.isRecording.value) {
+                    stopVoiceCaptureAndProcess()
+                }
+            }
+        )
+
         if (!started) {
             promoteForeground(isRecording = false)
             DictationStateBus.setBubbleUiState(
                 BubbleUiState.Error("Microphone is busy or unavailable.", canRetry = false)
             )
             scheduleAutoIdle(3500L)
+            syncWakeListenerState()
             return
         }
         vibrateLight()
@@ -335,13 +399,14 @@ class OverlayBubbleService : Service() {
         activeProcessJob = serviceScope.launch {
             DictationStateBus.setBubbleUiState(BubbleUiState.Processing("Stopping mic..."))
             val recorded = app.wavRecorder.stopRecording()
-            promoteForeground(isRecording = false)
+            promoteForeground(isRecording = currentSettings.wakeWordEnabled)
 
             if (recorded == null) {
                 DictationStateBus.setBubbleUiState(
                     BubbleUiState.Error("No audio captured.", canRetry = false)
                 )
                 scheduleAutoIdle(3000L)
+                syncWakeListenerState()
                 return@launch
             }
 
@@ -359,6 +424,115 @@ class OverlayBubbleService : Service() {
                 }
             )
             handlePipelineOutcome(outcome)
+        }
+    }
+
+    private fun handleVoiceAction(action: VoiceAction) {
+        serviceScope.launch {
+            when (action) {
+                is VoiceAction.None -> syncWakeListenerState()
+
+                is VoiceAction.LockScreenBlocked -> {
+                    val msg = "Android security blocks apps from unlocking screen PIN/password."
+                    Toast.makeText(this@OverlayBubbleService, msg, Toast.LENGTH_LONG).show()
+                    DictationStateBus.setBubbleUiState(BubbleUiState.Error(msg, canRetry = false))
+                    scheduleAutoIdle(4500L)
+                    syncWakeListenerState()
+                }
+
+                is VoiceAction.StopHandsFree -> {
+                    if (app.wavRecorder.isRecording.value) {
+                        app.wavRecorder.cancelRecording()
+                    }
+                    app.preferencesRepository.setHandsFreeContinuous(false)
+                    DictationStateBus.setBubbleUiState(BubbleUiState.Idle)
+                    Toast.makeText(this@OverlayBubbleService, "Hands-Free paused", Toast.LENGTH_SHORT).show()
+                    syncWakeListenerState()
+                }
+
+                is VoiceAction.StartDictation -> {
+                    vibrateLight()
+                    startVoiceCapture(isHold = false)
+                }
+
+                is VoiceAction.OpenTarget -> {
+                    vibrateLight()
+                    var launchedLabel: String? = null
+                    if (action.appQuery.isNotBlank()) {
+                        launchedLabel = AppLauncherHelper.launchApp(this@OverlayBubbleService, action.appQuery)
+                        if (launchedLabel == null) {
+                            Toast.makeText(
+                                this@OverlayBubbleService,
+                                "App '${action.appQuery}' not found.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+
+                    if (action.openKeyboard) {
+                        delay(if (launchedLabel != null) 750L else 120L)
+                        val kbOpened = TextInsertionBridge.openKeyboardInActiveApp(this@OverlayBubbleService)
+                        val info = when {
+                            launchedLabel != null && kbOpened -> "$launchedLabel & keyboard ready"
+                            launchedLabel != null -> "Opened $launchedLabel — tap field to type"
+                            kbOpened -> "Keyboard focused"
+                            else -> "Tap text field to open keyboard"
+                        }
+                        DictationStateBus.setBubbleUiState(BubbleUiState.Inserted(info, launchedLabel ?: "App", canUndo = false))
+                        scheduleAutoIdle(3000L)
+                    } else if (launchedLabel != null) {
+                        DictationStateBus.setBubbleUiState(BubbleUiState.Inserted("Opened $launchedLabel", launchedLabel, canUndo = false))
+                        scheduleAutoIdle(2500L)
+                    }
+                    syncWakeListenerState()
+                }
+
+                is VoiceAction.DictateText -> {
+                    val dict = app.database.dictionaryDao().getAll()
+                    val snips = app.database.snippetDao().getAll()
+                    val cleaned = SnippetExpander.applyDictionaryAndSnippets(
+                        LocalTranscriptCleaner.cleanLocally(action.text),
+                        dict,
+                        snips
+                    )
+                    if (cleaned.isNotBlank()) {
+                        insertTextDirectFromCommand(cleaned)
+                    }
+                    syncWakeListenerState()
+                }
+            }
+        }
+    }
+
+    private fun insertTextDirectFromCommand(text: String) {
+        if (!TextInsertionBridge.isServiceConnected()) {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Shadow Flow Dictation", text))
+            DictationStateBus.setBubbleUiState(
+                BubbleUiState.CopiedToClipboard(text, TextInsertionBridge.FALLBACK_OFF_REASON)
+            )
+            scheduleAutoIdle(4500L)
+            return
+        }
+
+        when (val res = TextInsertionBridge.insertText(text)) {
+            is InsertionOutcome.Inserted -> {
+                vibrateLight()
+                DictationStateBus.setBubbleUiState(BubbleUiState.Inserted(text, res.appLabel, canUndo = true))
+                scheduleAutoIdle(4000L)
+            }
+            is InsertionOutcome.PasswordFieldBlocked -> {
+                DictationStateBus.setBubbleUiState(BubbleUiState.PasswordBlocked)
+                scheduleAutoIdle(3500L)
+            }
+            else -> {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Shadow Flow Dictation", text))
+                DictationStateBus.setBubbleUiState(
+                    BubbleUiState.CopiedToClipboard(text, "Copied to clipboard — tap field to paste")
+                )
+                scheduleAutoIdle(4500L)
+            }
         }
     }
 
@@ -394,29 +568,49 @@ class OverlayBubbleService : Service() {
                 if (!outcome.error.retryable) {
                     scheduleAutoIdle(6000L)
                 }
+                syncWakeListenerState()
             }
 
             is PipelineOutcome.ReadyToInsert -> {
-                if (!TextInsertionBridge.isServiceConnected()) {
-                    copyToClipboardAndNotify(
-                        historyId = outcome.historyId,
-                        text = outcome.finalText,
-                        reason = TextInsertionBridge.FALLBACK_OFF_REASON
-                    )
+                // Check if the spoken phrase was a "Hey Shadow ..." voice command!
+                val cmdAction = VoiceCommandRouter.parse(outcome.finalText, requireWakePrefix = true)
+                if (cmdAction != VoiceAction.None && cmdAction !is VoiceAction.DictateText) {
+                    handleVoiceAction(cmdAction)
                     return
                 }
 
-                when (val insertResult = TextInsertionBridge.insertText(outcome.finalText)) {
+                val textToInsert = if (cmdAction is VoiceAction.DictateText) {
+                    cmdAction.text
+                } else {
+                    outcome.finalText
+                }
+
+                if (!TextInsertionBridge.isServiceConnected()) {
+                    copyToClipboardAndNotify(
+                        historyId = outcome.historyId,
+                        text = textToInsert,
+                        reason = TextInsertionBridge.FALLBACK_OFF_REASON
+                    )
+                    maybeContinueHandsFreeLoop()
+                    return
+                }
+
+                when (val insertResult = TextInsertionBridge.insertText(textToInsert)) {
                     is InsertionOutcome.Inserted -> {
                         vibrateLight()
                         DictationStateBus.setBubbleUiState(
                             BubbleUiState.Inserted(
-                                preview = outcome.finalText,
+                                preview = textToInsert,
                                 appLabel = insertResult.appLabel,
                                 canUndo = true
                             )
                         )
-                        scheduleAutoIdle(5500L)
+                        if (currentSettings.handsFreeContinuous) {
+                            maybeContinueHandsFreeLoop()
+                        } else {
+                            scheduleAutoIdle(5500L)
+                            syncWakeListenerState()
+                        }
                     }
                     is InsertionOutcome.PasswordFieldBlocked -> {
                         DictationStateBus.setBubbleUiState(BubbleUiState.PasswordBlocked)
@@ -426,15 +620,30 @@ class OverlayBubbleService : Service() {
                             Toast.LENGTH_LONG
                         ).show()
                         scheduleAutoIdle(4000L)
+                        syncWakeListenerState()
                     }
                     is InsertionOutcome.Failed, null -> {
                         copyToClipboardAndNotify(
                             historyId = outcome.historyId,
-                            text = outcome.finalText,
+                            text = textToInsert,
                             reason = "Copied to clipboard — tap field to paste"
                         )
+                        syncWakeListenerState()
                     }
                 }
+            }
+        }
+    }
+
+    private fun maybeContinueHandsFreeLoop() {
+        if (!currentSettings.handsFreeContinuous || !currentSettings.bubbleServiceEnabled) {
+            syncWakeListenerState()
+            return
+        }
+        serviceScope.launch {
+            delay(500L)
+            if (currentSettings.handsFreeContinuous && !app.wavRecorder.isRecording.value) {
+                startVoiceCapture(isHold = false)
             }
         }
     }
@@ -462,17 +671,35 @@ class OverlayBubbleService : Service() {
         }
     }
 
+    private fun syncWakeListenerState() {
+        if (currentSettings.wakeWordEnabled &&
+            currentSettings.bubbleServiceEnabled &&
+            !app.wavRecorder.isRecording.value &&
+            !currentSettings.handsFreeContinuous
+        ) {
+            promoteForeground(isRecording = true)
+            wakeWordListener.start()
+        } else {
+            wakeWordListener.stop()
+            promoteForeground(isRecording = app.wavRecorder.isRecording.value)
+        }
+    }
+
     private fun observeState() {
         serviceScope.launch {
             app.preferencesRepository.settingsFlow.collect { settings ->
                 val firstLoad = currentSettings.bubbleX != settings.bubbleX ||
                     currentSettings.bubbleY != settings.bubbleY
+                val wakeChanged = currentSettings.wakeWordEnabled != settings.wakeWordEnabled
                 currentSettings = settings
                 if (!isDragging && firstLoad && !isAddedToWindow) {
                     layoutParams.x = settings.bubbleX
                     layoutParams.y = settings.bubbleY
                 }
                 modeChip.text = "${settings.dictationMode.shortLabel} • ${settings.hinglishScript.shortLabel}"
+                if (wakeChanged) {
+                    syncWakeListenerState()
+                }
             }
         }
 
@@ -489,8 +716,8 @@ class OverlayBubbleService : Service() {
                 val isBusyOrFeedback = uiState !is BubbleUiState.Idle
                 when (settings.bubbleVisibilityMode) {
                     BubbleVisibilityMode.ALWAYS_ON -> true
-                    BubbleVisibilityMode.WHEN_KEYBOARD_OPEN -> keyboardVisible || isBusyOrFeedback
-                    BubbleVisibilityMode.WHEN_FIELD_FOCUSED -> hasEditableFocus || keyboardVisible || isBusyOrFeedback
+                    BubbleVisibilityMode.WHEN_KEYBOARD_OPEN -> keyboardVisible || isBusyOrFeedback || settings.wakeWordEnabled || settings.handsFreeContinuous
+                    BubbleVisibilityMode.WHEN_FIELD_FOCUSED -> hasEditableFocus || keyboardVisible || isBusyOrFeedback || settings.wakeWordEnabled || settings.handsFreeContinuous
                 }
             }.collect { shouldShow ->
                 if (shouldShow) addOverlayIfNeeded() else removeOverlayIfPresent()
@@ -516,7 +743,12 @@ class OverlayBubbleService : Service() {
                     val secs = elapsed / 1000
                     val mins = secs / 60
                     val rem = secs % 60
-                    val prefix = if (state.isHoldToTalk) "Hold • " else ""
+                    val prefix = when {
+                        state.isHoldToTalk -> "Hold • "
+                        currentSettings.handsFreeContinuous -> "Loop • "
+                        currentSettings.handsFreeAutoSend -> "Auto • "
+                        else -> ""
+                    }
                     hudStatusText.text = String.format(java.util.Locale.US, "%s%d:%02d", prefix, mins, rem)
                 }
             }
@@ -541,7 +773,12 @@ class OverlayBubbleService : Service() {
                 waveformView.visibility = View.VISIBLE
                 btnUndo.visibility = View.GONE
                 btnRetry.visibility = View.GONE
-                hudStatusText.text = if (state.isHoldToTalk) "Release to send" else "Listening..."
+                hudStatusText.text = when {
+                    state.isHoldToTalk -> "Release to type"
+                    currentSettings.handsFreeContinuous -> "Hands-Free Loop..."
+                    currentSettings.handsFreeAutoSend -> "Speak — auto-types on pause"
+                    else -> "Listening..."
+                }
             }
             is BubbleUiState.Processing -> {
                 bubbleContainer.setBackgroundResource(R.drawable.bg_bubble_processing)
@@ -668,7 +905,6 @@ class OverlayBubbleService : Service() {
         try {
             ServiceCompat.startForeground(this, NOTIF_ID, notification, fgType)
         } catch (_: Exception) {
-            // Fallback to basic notification if system restricts microphone promotion
             startForeground(NOTIF_ID, notification)
         }
     }
@@ -686,11 +922,16 @@ class OverlayBubbleService : Service() {
             Intent(this, OverlayBubbleService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val title = if (isRecording) "Shadow Flow • Recording voice" else "Shadow Flow Ready"
-        val body = if (isRecording) {
-            "Microphone is active while you speak."
-        } else {
-            "Floating bubble activates when your keyboard opens."
+        val title = when {
+            app.wavRecorder.isRecording.value -> "Shadow Flow • Recording voice"
+            currentSettings.wakeWordEnabled -> "Shadow Flow • Listening for \"Hey Shadow\""
+            currentSettings.handsFreeContinuous -> "Shadow Flow • Hands-Free Loop Active"
+            else -> "Shadow Flow Ready"
+        }
+        val body = when {
+            app.wavRecorder.isRecording.value -> "Speak naturally — stops automatically on pause."
+            currentSettings.wakeWordEnabled -> "Say \"Hey Shadow WhatsApp kholo\" or tap bubble."
+            else -> "Tap bubble to speak or double-tap for Hands-Free Loop."
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic_wave)
@@ -739,6 +980,8 @@ class OverlayBubbleService : Service() {
         private const val CHANNEL_ID = "shadow_flow_dictation"
         private const val NOTIF_ID = 1001
         private const val HOLD_TO_TALK_THRESHOLD_MS = 260L
+        private const val DOUBLE_TAP_MS = 350L
+        private const val HANDS_FREE_SILENCE_STOP_MS = 1350L
 
         fun start(context: Context, fromForegroundUi: Boolean = false) {
             if (!Settings.canDrawOverlays(context)) return

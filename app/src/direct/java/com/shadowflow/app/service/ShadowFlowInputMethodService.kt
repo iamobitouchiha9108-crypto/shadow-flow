@@ -312,7 +312,15 @@ class ShadowFlowInputMethodService : InputMethodService() {
             imeStatusText?.text = "Grant Mic permission in Shadow Flow"
             return
         }
-        val started = app.wavRecorder.startRecording()
+        val autoSilence = if (!isHoldToTalk && currentSettings.handsFreeAutoSend) 1350L else 0L
+        val started = app.wavRecorder.startRecording(
+            autoStopSilenceMs = autoSilence,
+            onSilencePause = {
+                if (app.wavRecorder.isRecording.value) {
+                    stopAndProcess()
+                }
+            }
+        )
         if (!started) {
             imeStatusText?.text = "Microphone is busy"
             return
@@ -322,7 +330,7 @@ class ShadowFlowInputMethodService : InputMethodService() {
         imeMicButton?.setBackgroundResource(R.drawable.bg_bubble_recording)
         imeMicIcon?.setImageResource(R.drawable.ic_stop)
         imeWaveform?.visibility = View.VISIBLE
-        imeStatusText?.text = if (isHoldToTalk) "Release to send..." else "Listening..."
+        imeStatusText?.text = if (isHoldToTalk) "Release to send..." else "Speak — auto-types on pause"
         imeSubText?.text = "${currentSettings.dictationMode.displayName} • ${currentSettings.hinglishScript.shortLabel}"
     }
 
@@ -374,10 +382,31 @@ class ShadowFlowInputMethodService : InputMethodService() {
                 imeRetryBtn?.visibility = if (outcome.audioFilePath != null) View.VISIBLE else View.GONE
             }
             is PipelineOutcome.ReadyToInsert -> {
-                when (val inserted = insertDictatedText(outcome.finalText)) {
+                val cmd = com.shadowflow.app.domain.VoiceCommandRouter.parse(outcome.finalText, requireWakePrefix = true)
+                when (cmd) {
+                    is com.shadowflow.app.domain.VoiceAction.LockScreenBlocked -> {
+                        refreshIdleUi("Android blocks screen PIN unlock")
+                        imeSubText?.text = "Unlock once, then dictate in any app"
+                        return
+                    }
+                    is com.shadowflow.app.domain.VoiceAction.OpenTarget -> {
+                        val launched = if (cmd.appQuery.isNotBlank()) AppLauncherHelper.launchApp(this, cmd.appQuery) else null
+                        refreshIdleUi(launched?.let { "Opened $it" } ?: "Tap a text field")
+                        return
+                    }
+                    else -> {}
+                }
+
+                val textToInsert = if (cmd is com.shadowflow.app.domain.VoiceAction.DictateText) {
+                    cmd.text
+                } else {
+                    outcome.finalText
+                }
+
+                when (val inserted = insertDictatedText(textToInsert)) {
                     is InsertionOutcome.Inserted -> {
                         refreshIdleUi("Inserted (${outcome.wordCount} words)")
-                        imeSubText?.text = outcome.finalText.take(42)
+                        imeSubText?.text = textToInsert.take(42)
                     }
                     is InsertionOutcome.PasswordFieldBlocked -> {
                         imeMicButton?.setBackgroundResource(R.drawable.bg_bubble_locked)
@@ -386,7 +415,7 @@ class ShadowFlowInputMethodService : InputMethodService() {
                     }
                     is InsertionOutcome.Failed -> {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Shadow Flow", outcome.finalText))
+                        cm?.setPrimaryClip(ClipData.newPlainText("Shadow Flow", textToInsert))
                         app.dictationPipeline.markCopiedOnly(outcome.historyId)
                         refreshIdleUi("Copied to clipboard")
                         Toast.makeText(this, "Shadow Flow: Copied to clipboard", Toast.LENGTH_SHORT).show()
