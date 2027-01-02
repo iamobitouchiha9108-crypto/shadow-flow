@@ -445,6 +445,7 @@ class DictationPipelineTest {
 
     @Test
     fun `fresh defaults select RAW mode and Hinglish speech language with safe cycling`() = runTest {
+        prefs.resetAll()
         val defaults = prefs.currentSettings()
         assertEquals(DictationMode.RAW, defaults.dictationMode)
         assertEquals(com.shadowflow.app.data.model.SpeechLanguage.HINGLISH, defaults.speechLanguage)
@@ -460,6 +461,7 @@ class DictationPipelineTest {
 
     @Test
     fun `whisper request sends language hi for Hinglish, en for English, and omits for Auto`() = runTest {
+        prefs.resetAll()
         fakeVault.saveApiKey(AiProvider.GROQ, "dummy_lang_token")
         prefs.setProvider(AiProvider.GROQ)
         prefs.setDictationMode(DictationMode.RAW)
@@ -469,14 +471,14 @@ class DictationPipelineTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"text":"Kal milte hain","language":"hi"}"""))
         pipeline.processAudio(createTempWavFile(), 1000L, 0.4f, "com.whatsapp", "WhatsApp")
         val hiReqBody = server.takeRequest().body.readUtf8()
-        assertTrue(hiReqBody.contains("name=\"language\"\r\n\r\nhi"))
+        assertTrue(Regex("name=\"language\"\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\nhi\\r\\n").containsMatchIn(hiReqBody))
 
         // 2. ENGLISH -> language=en
         prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.ENGLISH)
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"text":"Meet tomorrow","language":"en"}"""))
         pipeline.processAudio(createTempWavFile(), 1000L, 0.4f, "com.whatsapp", "WhatsApp")
         val enReqBody = server.takeRequest().body.readUtf8()
-        assertTrue(enReqBody.contains("name=\"language\"\r\n\r\nen"))
+        assertTrue(Regex("name=\"language\"\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\nen\\r\\n").containsMatchIn(enReqBody))
 
         // 3. AUTO -> no language field forced
         prefs.setSpeechLanguage(com.shadowflow.app.data.model.SpeechLanguage.AUTO)
@@ -484,6 +486,7 @@ class DictationPipelineTest {
         pipeline.processAudio(createTempWavFile(), 1000L, 0.4f, "com.whatsapp", "WhatsApp")
         val autoReqBody = server.takeRequest().body.readUtf8()
         assertFalse(autoReqBody.contains("name=\"language\""))
+        prefs.resetAll()
     }
 
     @Test

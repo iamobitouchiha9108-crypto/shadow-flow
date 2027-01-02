@@ -77,6 +77,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun currentSettings(): UserSettings = settingsFlow.first()
 
+    internal suspend fun resetAll() {
+        context.dataStore.edit { it.clear() }
+    }
+
     suspend fun setProvider(provider: AiProvider) {
         context.dataStore.edit { prefs ->
             prefs[KEY_PROVIDER] = provider.name
