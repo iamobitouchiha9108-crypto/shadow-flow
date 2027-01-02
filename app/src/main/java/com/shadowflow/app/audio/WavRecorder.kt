@@ -91,45 +91,68 @@ class WavRecorder(private val context: Context) {
             var speechMs = 0L
             var silenceStreakMs = 0L
             var silenceTriggered = false
+            var ambientBaseline = 0.012f
             val frameMs = (FRAME_SAMPLES * 1000L) / SAMPLE_RATE
 
             while (isActive && _isRecording.value) {
-                val read = record.read(shortBuf, 0, shortBuf.size)
-                if (read > 0) {
-                    var bIdx = 0
-                    for (i in 0 until read) {
-                        val s = shortBuf[i].toInt()
-                        byteBuf[bIdx++] = (s and 0xFF).toByte()
-                        byteBuf[bIdx++] = ((s ushr 8) and 0xFF).toByte()
-                    }
-                    synchronized(this@WavRecorder) {
-                        pcmStream?.write(byteBuf, 0, read * 2)
-                    }
+                val read = try {
+                    record.read(shortBuf, 0, shortBuf.size)
+                } catch (_: Exception) {
+                    -1
+                }
+                if (read < 0) {
+                    break
+                }
+                if (read == 0) {
+                    kotlinx.coroutines.delay(10L)
+                    continue
+                }
 
-                    val level = AudioWaveformAnalyzer.computeNormalizedRms(shortBuf, read)
-                    if (level > peakEnergy) peakEnergy = level
+                var bIdx = 0
+                for (i in 0 until read) {
+                    val s = shortBuf[i].toInt()
+                    byteBuf[bIdx++] = (s and 0xFF).toByte()
+                    byteBuf[bIdx++] = ((s ushr 8) and 0xFF).toByte()
+                }
+                synchronized(this@WavRecorder) {
+                    pcmStream?.write(byteBuf, 0, read * 2)
+                }
 
-                    if (level >= 0.015f) {
-                        speechMs += frameMs
-                        silenceStreakMs = 0L
-                    } else if (speechMs >= 250L) {
-                        silenceStreakMs += frameMs
-                    }
+                val level = AudioWaveformAnalyzer.computeNormalizedRms(shortBuf, read)
+                if (level > peakEnergy) peakEnergy = level
 
-                    bars.removeFirst()
-                    bars.addLast(level.coerceAtLeast(0.06f))
-                    _waveformBars.value = bars.toList()
-                    _elapsedMs.value = System.currentTimeMillis() - startTimeMs
+                if (level < 0.055f) {
+                    ambientBaseline = ambientBaseline * 0.88f + level * 0.12f
+                }
+                val speechThreshold = (ambientBaseline * 1.9f).coerceIn(0.018f, 0.085f)
 
-                    if (autoStopSilenceMs > 0L &&
-                        !silenceTriggered &&
-                        speechMs >= 280L &&
-                        silenceStreakMs >= autoStopSilenceMs
-                    ) {
-                        silenceTriggered = true
-                        onSilencePause?.let { cb -> mainHandler.post(cb) }
-                        break
-                    }
+                if (level >= speechThreshold) {
+                    speechMs += frameMs
+                    silenceStreakMs = 0L
+                } else if (speechMs >= 250L) {
+                    silenceStreakMs += frameMs
+                }
+
+                bars.removeFirst()
+                bars.addLast(level.coerceAtLeast(0.06f))
+                _waveformBars.value = bars.toList()
+                val elapsedNow = System.currentTimeMillis() - startTimeMs
+                _elapsedMs.value = elapsedNow
+
+                if (elapsedNow >= MAX_RECORDING_MS) {
+                    silenceTriggered = true
+                    onSilencePause?.let { cb -> mainHandler.post(cb) }
+                    break
+                }
+
+                if (autoStopSilenceMs > 0L &&
+                    !silenceTriggered &&
+                    speechMs >= 280L &&
+                    silenceStreakMs >= autoStopSilenceMs
+                ) {
+                    silenceTriggered = true
+                    onSilencePause?.let { cb -> mainHandler.post(cb) }
+                    break
                 }
             }
         }
@@ -139,6 +162,14 @@ class WavRecorder(private val context: Context) {
     suspend fun stopRecording(): RecordedAudio? {
         if (!_isRecording.value) return null
         _isRecording.value = false
+        try {
+            audioRecord?.let { rec ->
+                if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    rec.stop()
+                }
+            }
+        } catch (_: Exception) {
+        }
         recordJob?.join()
         recordJob = null
 
@@ -162,6 +193,14 @@ class WavRecorder(private val context: Context) {
 
     fun cancelRecording() {
         _isRecording.value = false
+        try {
+            audioRecord?.let { rec ->
+                if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    rec.stop()
+                }
+            }
+        } catch (_: Exception) {
+        }
         recordJob?.cancel()
         recordJob = null
         cleanupRecorder()
@@ -177,8 +216,10 @@ class WavRecorder(private val context: Context) {
             }
         } catch (_: Exception) {
         } finally {
-            audioRecord = null
-            pcmStream = null
+            synchronized(this) {
+                audioRecord = null
+                pcmStream = null
+            }
             _waveformBars.value = List(BAR_COUNT) { 0f }
             _elapsedMs.value = 0L
         }
@@ -213,5 +254,6 @@ class WavRecorder(private val context: Context) {
         const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = 512 // ~32ms frames at 16kHz
         const val BAR_COUNT = 24
+        private const val MAX_RECORDING_MS = 180_000L
     }
 }

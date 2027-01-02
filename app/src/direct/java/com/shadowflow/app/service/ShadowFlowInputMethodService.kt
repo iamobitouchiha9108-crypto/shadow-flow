@@ -59,7 +59,10 @@ class ShadowFlowInputMethodService : InputMethodService() {
     private var isHoldToTalk = false
     private var holdRunnable: Runnable? = null
     private var processJob: Job? = null
+    private var loopJob: Job? = null
     private var lastPendingHistoryId: Long? = null
+    private var lastTapMs = 0L
+    private var isInputViewVisible = false
 
     override fun onCreate() {
         super.onCreate()
@@ -84,7 +87,11 @@ class ShadowFlowInputMethodService : InputMethodService() {
             app.wavRecorder.elapsedMs.collect { ms ->
                 if (app.wavRecorder.isRecording.value) {
                     val s = ms / 1000
-                    val prefix = if (isHoldToTalk) "Release to send • " else "Listening • "
+                    val prefix = when {
+                        isHoldToTalk -> "Release to send • "
+                        currentSettings.handsFreeContinuous -> "Loop • "
+                        else -> "Listening • "
+                    }
                     imeStatusText?.text = String.format(java.util.Locale.US, "%s%d:%02d", prefix, s / 60, s % 60)
                 }
             }
@@ -158,9 +165,11 @@ class ShadowFlowInputMethodService : InputMethodService() {
 
         view.findViewById<TextView>(R.id.imeEnterBtn)?.setOnClickListener {
             val info = currentInputEditorInfo
-            val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+            val imeOptions = info?.imeOptions ?: 0
+            val noEnterAction = (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+            val action = imeOptions and EditorInfo.IME_MASK_ACTION
             val ic = currentInputConnection ?: return@setOnClickListener
-            if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            if (!noEnterAction && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
                 ic.performEditorAction(action)
             } else {
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
@@ -174,6 +183,7 @@ class ShadowFlowInputMethodService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        isInputViewVisible = true
         currentPackage = info?.packageName.orEmpty()
         activeEditorPassword = info != null && TextInsertionLogic.isPasswordInput(false, info.inputType)
         DictationStateBus.updateWindowFocusState(
@@ -187,6 +197,9 @@ class ShadowFlowInputMethodService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        isInputViewVisible = false
+        loopJob?.cancel()
+        DictationStateBus.setExternalRecordingActive(false)
         DictationStateBus.updateWindowFocusState(
             keyboardVisible = false,
             hasEditableFocus = false,
@@ -201,9 +214,12 @@ class ShadowFlowInputMethodService : InputMethodService() {
         if (instance === this) {
             instance = null
         }
+        isInputViewVisible = false
         holdRunnable?.let { mainHandler.removeCallbacks(it) }
+        loopJob?.cancel()
         processJob?.cancel()
         app.wavRecorder.cancelRecording()
+        DictationStateBus.setExternalRecordingActive(false)
         DictationStateBus.setAccessibilityConnected(false)
         imeScope.cancel()
         super.onDestroy()
@@ -291,14 +307,37 @@ class ShadowFlowInputMethodService : InputMethodService() {
                     if (app.wavRecorder.isRecording.value) {
                         stopAndProcess()
                     }
-                } else {
-                    if (app.wavRecorder.isRecording.value) stopAndProcess() else startDictation()
+                    return
                 }
+
+                val now = System.currentTimeMillis()
+                val isDoubleTap = now - lastTapMs <= 350L
+                lastTapMs = now
+                if (isDoubleTap) {
+                    imeScope.launch {
+                        val nextLoop = !currentSettings.handsFreeContinuous
+                        app.preferencesRepository.setHandsFreeContinuous(nextLoop)
+                        Toast.makeText(
+                            this@ShadowFlowInputMethodService,
+                            if (nextLoop) "Hands-Free Loop ON" else "Hands-Free Loop OFF",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        if (nextLoop && !app.wavRecorder.isRecording.value) {
+                            startDictation()
+                        } else if (!nextLoop && app.wavRecorder.isRecording.value) {
+                            stopAndProcess()
+                        }
+                    }
+                    return
+                }
+
+                if (app.wavRecorder.isRecording.value) stopAndProcess() else startDictation()
             }
         }
     }
 
-    private fun startDictation() {
+    private fun startDictation(retryCount: Int = 0) {
+        loopJob?.cancel()
         if (activeEditorPassword) {
             imeMicButton?.setBackgroundResource(R.drawable.bg_bubble_locked)
             imeMicIcon?.setImageResource(R.drawable.ic_lock)
@@ -312,7 +351,12 @@ class ShadowFlowInputMethodService : InputMethodService() {
             imeStatusText?.text = "Grant Mic permission in Shadow Flow"
             return
         }
-        val autoSilence = if (!isHoldToTalk && currentSettings.handsFreeAutoSend) 1350L else 0L
+        DictationStateBus.setExternalRecordingActive(true)
+        val autoSilence = if (!isHoldToTalk && (currentSettings.handsFreeAutoSend || currentSettings.handsFreeContinuous)) {
+            1350L
+        } else {
+            0L
+        }
         val started = app.wavRecorder.startRecording(
             autoStopSilenceMs = autoSilence,
             onSilencePause = {
@@ -322,6 +366,16 @@ class ShadowFlowInputMethodService : InputMethodService() {
             }
         )
         if (!started) {
+            if (retryCount == 0) {
+                imeScope.launch {
+                    kotlinx.coroutines.delay(180L)
+                    if (!app.wavRecorder.isRecording.value && isInputViewVisible) {
+                        startDictation(retryCount = 1)
+                    }
+                }
+                return
+            }
+            DictationStateBus.setExternalRecordingActive(false)
             imeStatusText?.text = "Microphone is busy"
             return
         }
@@ -330,7 +384,12 @@ class ShadowFlowInputMethodService : InputMethodService() {
         imeMicButton?.setBackgroundResource(R.drawable.bg_bubble_recording)
         imeMicIcon?.setImageResource(R.drawable.ic_stop)
         imeWaveform?.visibility = View.VISIBLE
-        imeStatusText?.text = if (isHoldToTalk) "Release to send..." else "Speak — auto-types on pause"
+        imeStatusText?.text = when {
+            isHoldToTalk -> "Release to send..."
+            currentSettings.handsFreeContinuous -> "Hands-Free Loop — speak now"
+            currentSettings.handsFreeAutoSend -> "Speak — auto-types on pause"
+            else -> "Listening..."
+        }
         imeSubText?.text = "${currentSettings.dictationMode.displayName} • ${currentSettings.hinglishScript.shortLabel}"
     }
 
@@ -342,6 +401,7 @@ class ShadowFlowInputMethodService : InputMethodService() {
             imeMicIcon?.setImageResource(R.drawable.ic_mic_wave)
             imeStatusText?.text = "Transcribing..."
             val recorded = app.wavRecorder.stopRecording()
+            DictationStateBus.setExternalRecordingActive(false)
             if (recorded == null) {
                 refreshIdleUi("No audio captured")
                 return@launch
@@ -361,7 +421,11 @@ class ShadowFlowInputMethodService : InputMethodService() {
     private fun retryPending(historyId: Long) {
         processJob?.cancel()
         processJob = imeScope.launch {
-            val item = app.database.historyDao().getById(historyId) ?: return@launch
+            val item = app.database.historyDao().getById(historyId)
+            if (item == null) {
+                refreshIdleUi("Saved recording unavailable")
+                return@launch
+            }
             imeRetryBtn?.visibility = View.GONE
             imeMicButton?.setBackgroundResource(R.drawable.bg_bubble_processing)
             imeStatusText?.text = "Retrying upload..."
@@ -382,11 +446,29 @@ class ShadowFlowInputMethodService : InputMethodService() {
                 imeRetryBtn?.visibility = if (outcome.audioFilePath != null) View.VISIBLE else View.GONE
             }
             is PipelineOutcome.ReadyToInsert -> {
-                val cmd = com.shadowflow.app.domain.VoiceCommandRouter.parse(outcome.finalText, requireWakePrefix = true)
+                val rawCmd = com.shadowflow.app.domain.VoiceCommandRouter.parse(outcome.rawTranscript, requireWakePrefix = true)
+                val finalCmd = com.shadowflow.app.domain.VoiceCommandRouter.parse(outcome.finalText, requireWakePrefix = true)
+                val cmd = when {
+                    rawCmd != com.shadowflow.app.domain.VoiceAction.None &&
+                        rawCmd !is com.shadowflow.app.domain.VoiceAction.DictateText -> rawCmd
+                    finalCmd != com.shadowflow.app.domain.VoiceAction.None &&
+                        finalCmd !is com.shadowflow.app.domain.VoiceAction.DictateText -> finalCmd
+                    finalCmd is com.shadowflow.app.domain.VoiceAction.DictateText -> finalCmd
+                    else -> rawCmd
+                }
                 when (cmd) {
                     is com.shadowflow.app.domain.VoiceAction.LockScreenBlocked -> {
                         refreshIdleUi("Android blocks screen PIN unlock")
                         imeSubText?.text = "Unlock once, then dictate in any app"
+                        return
+                    }
+                    is com.shadowflow.app.domain.VoiceAction.StopHandsFree -> {
+                        app.preferencesRepository.setHandsFreeContinuous(false)
+                        refreshIdleUi("Hands-Free paused")
+                        return
+                    }
+                    is com.shadowflow.app.domain.VoiceAction.StartDictation -> {
+                        startDictation()
                         return
                     }
                     is com.shadowflow.app.domain.VoiceAction.OpenTarget -> {
@@ -407,6 +489,15 @@ class ShadowFlowInputMethodService : InputMethodService() {
                     is InsertionOutcome.Inserted -> {
                         refreshIdleUi("Inserted (${outcome.wordCount} words)")
                         imeSubText?.text = textToInsert.take(42)
+                        if (currentSettings.handsFreeContinuous && isInputViewVisible) {
+                            loopJob?.cancel()
+                            loopJob = imeScope.launch {
+                                kotlinx.coroutines.delay(450L)
+                                if (currentSettings.handsFreeContinuous && isInputViewVisible && !app.wavRecorder.isRecording.value) {
+                                    startDictation()
+                                }
+                            }
+                        }
                     }
                     is InsertionOutcome.PasswordFieldBlocked -> {
                         imeMicButton?.setBackgroundResource(R.drawable.bg_bubble_locked)

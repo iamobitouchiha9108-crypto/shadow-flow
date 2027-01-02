@@ -44,6 +44,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.text.input.VisualTransformation
 import com.shadowflow.app.R
 import com.shadowflow.app.data.model.AiProvider
 import com.shadowflow.app.ui.PermissionSnapshot
@@ -72,9 +74,10 @@ fun OnboardingScreen(
     onRequestNotifications: () -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
     onTestAndSaveKey: (String) -> Unit,
-    onFinish: () -> Unit
+    onFinish: (String) -> Unit
 ) {
-    var apiKeyInput by remember { mutableStateOf("") }
+    var apiKeyInput by remember(selectedProvider) { mutableStateOf("") }
+    var revealKey by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -164,13 +167,22 @@ fun OnboardingScreen(
             onAction = onRequestOverlay
         )
 
+        val step3ActionLabel = if (com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD &&
+            permissions.isImeEnabledInSettings &&
+            !permissions.hasAccessibilityPermission
+        ) {
+            "Switch Keyboard Now"
+        } else {
+            com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_ACTION
+        }
+
         PermissionStepCard(
             stepNumber = "3",
             painter = painterResource(R.drawable.ic_accessibility),
             title = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_TITLE,
             explanation = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_EXPLANATION,
             granted = permissions.hasAccessibilityPermission,
-            actionLabel = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_ACTION,
+            actionLabel = step3ActionLabel,
             onAction = onOpenAccessibility,
             extraHint = com.shadowflow.app.service.TextInsertionBridge.SERVICE_STEP_HINT,
             extraActionLabel = if (com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD) null else "Open App Info",
@@ -273,7 +285,16 @@ fun OnboardingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("${selectedProvider.displayName} API Key (${selectedProvider.keyHint})") },
-                visualTransformation = PasswordVisualTransformation()
+                visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { revealKey = !revealKey }) {
+                        Icon(
+                            painter = painterResource(if (revealKey) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+                            contentDescription = "Toggle key visibility",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             )
 
             if (keyTestMessage != null) {
@@ -296,7 +317,7 @@ fun OnboardingScreen(
         Spacer(Modifier.height(4.dp))
 
         Button(
-            onClick = onFinish,
+            onClick = { onFinish(apiKeyInput) },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),

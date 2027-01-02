@@ -26,15 +26,15 @@ object SnippetExpander {
             return fullSnippet.expansionText
         }
 
-        // 2. Inline snippet replacement for multi-word triggers or explicit triggers
+        // 2. Inline snippet replacement for multi-word triggers or symbol/Unicode triggers
         for (snippet in snippets.sortedByDescending { it.triggerPhrase.length }) {
             val trigger = snippet.triggerPhrase.trim()
             if (trigger.isEmpty()) continue
-            val regex = Regex("(?i)\\b${Regex.escape(trigger)}\\b")
+            val regex = Regex("(?i)(?<![\\p{L}\\p{N}_])${Regex.escape(trigger)}(?![\\p{L}\\p{N}_])")
             result = regex.replace(result, Regex.escapeReplacement(snippet.expansionText))
         }
 
-        // 3. Dictionary spoken aliases -> canonical term
+        // 3. Dictionary spoken aliases & exact case normalization -> canonical term
         for (entry in dictionary) {
             val term = entry.term.trim()
             if (term.isEmpty()) continue
@@ -43,9 +43,11 @@ object SnippetExpander {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
             for (alias in aliases) {
-                val regex = Regex("(?i)\\b${Regex.escape(alias)}\\b")
+                val regex = Regex("(?i)(?<![\\p{L}\\p{N}_])${Regex.escape(alias)}(?![\\p{L}\\p{N}_])")
                 result = regex.replace(result, Regex.escapeReplacement(term))
             }
+            val exactRegex = Regex("(?i)(?<![\\p{L}\\p{N}_])${Regex.escape(term)}(?![\\p{L}\\p{N}_])")
+            result = exactRegex.replace(result, Regex.escapeReplacement(term))
         }
 
         return result.trim()

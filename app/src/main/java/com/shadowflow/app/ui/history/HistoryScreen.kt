@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.res.painterResource
 import com.shadowflow.app.R
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +49,7 @@ import com.shadowflow.app.ui.theme.ObsidianCard
 import com.shadowflow.app.ui.theme.SubtleBorder
 import com.shadowflow.app.ui.theme.TextPrimary
 import com.shadowflow.app.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,6 +64,43 @@ fun HistoryScreen(
 ) {
     var query by remember { mutableStateOf("") }
     var copiedNotice by remember { mutableStateOf<Long?>(null) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedNotice) {
+        if (copiedNotice != null) {
+            delay(2000L)
+            copiedNotice = null
+        }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = ObsidianCard,
+            title = { Text("Clear all history?", color = TextPrimary) },
+            text = {
+                Text(
+                    "This removes all saved transcripts and pending audio recordings permanently.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearAll()
+                    }
+                ) {
+                    Text("Clear All", color = CoralError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = TextPrimary)
+                }
+            }
+        )
+    }
 
     val filtered = remember(items, query) {
         if (query.isBlank()) items
@@ -93,7 +133,7 @@ fun HistoryScreen(
                 color = TextPrimary
             )
             if (items.isNotEmpty()) {
-                TextButton(onClick = onClearAll) {
+                TextButton(onClick = { showClearConfirm = true }) {
                     Text("Clear All", color = CoralError)
                 }
             }

@@ -14,13 +14,12 @@ object TextInsertionBridge {
         "Play-Protect-friendly mode: inserts dictated text directly into WhatsApp, Gmail, Chrome, and any app via Android's official keyboard API — no Accessibility permission required."
     const val SERVICE_STEP_ACTION: String = "Enable Voice Keyboard"
     const val SERVICE_STEP_HINT: String =
-        "After enabling 'Shadow Flow Voice', tap the keyboard icon (🌐) while typing anytime to dictate, and tap 'Keyboard' inside Shadow Flow to switch back to Gboard/Samsung Keyboard."
-    const val SERVICE_STATUS_OK: String = "Voice Keyboard OK"
-    const val SERVICE_STATUS_OFF: String = "Enable Keyboard"
+        "After enabling 'Shadow Flow Voice', tap 'Switch Keyboard' below (or the 🌐 keyboard icon anytime) to activate it, and tap 'Keyboard' inside Shadow Flow to switch back to Gboard."
+    const val SERVICE_STATUS_OK: String = "Voice Keyboard Ready"
+    const val SERVICE_STATUS_OFF: String = "Switch Keyboard"
     const val FALLBACK_OFF_REASON: String = "Copied to clipboard (Switch to Shadow Flow Voice keyboard to auto-insert)"
 
-    fun isServiceEnabled(context: Context): Boolean {
-        if (DictationStateBus.isAccessibilityConnected.value) return true
+    fun isImeEnabledInSettings(context: Context): Boolean {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
         val expected = ComponentName(context, ShadowFlowInputMethodService::class.java).flattenToShortString()
         return imm.enabledInputMethodList.any {
@@ -28,14 +27,48 @@ object TextInsertionBridge {
         }
     }
 
+    fun isImeSelectedAsDefault(context: Context): Boolean {
+        if (ShadowFlowInputMethodService.instance != null) return true
+        return try {
+            val current = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.DEFAULT_INPUT_METHOD
+            ).orEmpty()
+            val expectedShort = ComponentName(context, ShadowFlowInputMethodService::class.java).flattenToShortString()
+            val expectedFull = ComponentName(context, ShadowFlowInputMethodService::class.java).flattenToString()
+            current.equals(expectedShort, ignoreCase = true) ||
+                current.equals(expectedFull, ignoreCase = true) ||
+                current.startsWith("${context.packageName}/")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isServiceEnabled(context: Context): Boolean {
+        if (DictationStateBus.isAccessibilityConnected.value) return true
+        return isImeEnabledInSettings(context) && isImeSelectedAsDefault(context)
+    }
+
     fun isServiceConnected(): Boolean = ShadowFlowInputMethodService.instance != null
 
     fun openEnableSettings(context: Context) {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        if (isServiceEnabled(context) && imm != null) {
-            imm.showInputMethodPicker()
-        } else {
-            context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        if (isImeEnabledInSettings(context) && imm != null) {
+            try {
+                imm.showInputMethodPicker()
+                return
+            } catch (_: Exception) {
+            }
+        }
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -44,12 +77,13 @@ object TextInsertionBridge {
     }
 
     fun openKeyboardInActiveApp(context: Context): Boolean {
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
-        if (ShadowFlowInputMethodService.instance == null) {
-            imm.showInputMethodPicker()
-            return false
+        val ime = ShadowFlowInputMethodService.instance ?: return false
+        return try {
+            ime.requestShowSelf(0)
+            true
+        } catch (_: Exception) {
+            true
         }
-        return true
     }
 
     fun undoLastInsert(record: UndoRecord): Boolean {

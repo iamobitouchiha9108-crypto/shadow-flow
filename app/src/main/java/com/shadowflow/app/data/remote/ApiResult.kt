@@ -94,8 +94,14 @@ object ErrorMapper {
         return try {
             val json = org.json.JSONObject(body)
             val errObj = json.optJSONObject("error")
-            errObj?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: json.optString("message").takeIf { it.isNotBlank() }
+            val errMsg = if (errObj != null && !errObj.isNull("message")) {
+                errObj.optString("message", "")
+            } else {
+                ""
+            }
+            val topMsg = if (!json.isNull("message")) json.optString("message", "") else ""
+            errMsg.takeIf { it.isNotBlank() }
+                ?: topMsg.takeIf { it.isNotBlank() }
                 ?: body.take(180)
         } catch (_: Exception) {
             body.take(180)

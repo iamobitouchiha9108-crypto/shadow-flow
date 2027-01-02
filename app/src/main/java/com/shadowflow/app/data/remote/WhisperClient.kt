@@ -27,14 +27,20 @@ class WhisperClient(
         dictionaryPrompt: String?,
         baseUrlOverride: String? = null
     ): ApiResult<TranscriptionResponse> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
             return@withContext ApiResult.Failure(ApiError.MissingApiKey)
         }
         if (!audioFile.exists() || audioFile.length() <= 44L) {
             return@withContext ApiResult.Failure(ApiError.AudioTooShortOrSilent)
         }
 
-        val responseFormat = if (model.startsWith("gpt-4o")) "json" else "verbose_json"
+        val resolvedModel = provider.resolveWhisperModel(model)
+        val responseFormat = if (resolvedModel.startsWith("gpt-4o") || resolvedModel.startsWith("gpt-transcribe")) {
+            "json"
+        } else {
+            "verbose_json"
+        }
         val baseUrl = (baseUrlOverride ?: provider.baseUrl).trimEnd('/')
 
         val bodyBuilder = MultipartBody.Builder()
@@ -44,7 +50,7 @@ class WhisperClient(
                 audioFile.name,
                 audioFile.asRequestBody("audio/wav".toMediaType())
             )
-            .addFormDataPart("model", model)
+            .addFormDataPart("model", resolvedModel)
             .addFormDataPart("response_format", responseFormat)
             .addFormDataPart("temperature", "0")
 
@@ -54,7 +60,7 @@ class WhisperClient(
 
         val request = Request.Builder()
             .url("$baseUrl/audio/transcriptions")
-            .header("Authorization", "Bearer $apiKey")
+            .header("Authorization", "Bearer $cleanKey")
             .post(bodyBuilder.build())
             .build()
 
@@ -68,8 +74,12 @@ class WhisperClient(
                 }
 
                 val json = JSONObject(rawBody)
-                val text = json.optString("text", "").trim()
-                val language = json.optString("language", "auto").ifBlank { "auto" }
+                val text = if (!json.isNull("text")) json.optString("text", "").trim() else ""
+                val language = if (!json.isNull("language")) {
+                    json.optString("language", "auto").ifBlank { "auto" }
+                } else {
+                    "auto"
+                }
                 if (text.isBlank()) {
                     return@withContext ApiResult.Failure(ApiError.AudioTooShortOrSilent)
                 }
@@ -85,11 +95,24 @@ class WhisperClient(
         apiKey: String,
         baseUrlOverride: String? = null
     ): ApiResult<Unit> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext ApiResult.Failure(ApiError.MissingApiKey)
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return@withContext ApiResult.Failure(ApiError.MissingApiKey)
+
+        if (provider == AiProvider.OPENAI && cleanKey.startsWith("gsk_")) {
+            return@withContext ApiResult.Failure(
+                ApiError.BadRequest(400, "This looks like a Groq key (gsk_...). Switch provider above to Groq.")
+            )
+        }
+        if (provider == AiProvider.GROQ && cleanKey.startsWith("sk-")) {
+            return@withContext ApiResult.Failure(
+                ApiError.BadRequest(400, "This looks like an OpenAI key (sk-...). Switch provider above to OpenAI.")
+            )
+        }
+
         val baseUrl = (baseUrlOverride ?: provider.baseUrl).trimEnd('/')
         val request = Request.Builder()
             .url("$baseUrl/models")
-            .header("Authorization", "Bearer ${apiKey.trim()}")
+            .header("Authorization", "Bearer $cleanKey")
             .get()
             .build()
 

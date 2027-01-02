@@ -50,12 +50,27 @@ object DictationStateBus {
     private val _bubbleUiState = MutableStateFlow<BubbleUiState>(BubbleUiState.Idle)
     val bubbleUiState: StateFlow<BubbleUiState> = _bubbleUiState.asStateFlow()
 
+    private val _isExternalRecording = MutableStateFlow(false)
+    val isExternalRecording: StateFlow<Boolean> = _isExternalRecording.asStateFlow()
+
+    @Volatile
+    private var wakePauseHandler: ((Boolean) -> Unit)? = null
+
     fun setAccessibilityConnected(connected: Boolean) {
         _isAccessibilityConnected.value = connected
     }
 
     fun setOverlayRunning(running: Boolean) {
         _isOverlayRunning.value = running
+    }
+
+    fun registerWakePauseHandler(handler: ((Boolean) -> Unit)?) {
+        wakePauseHandler = handler
+    }
+
+    fun setExternalRecordingActive(active: Boolean) {
+        _isExternalRecording.value = active
+        wakePauseHandler?.invoke(active)
     }
 
     fun updateWindowFocusState(

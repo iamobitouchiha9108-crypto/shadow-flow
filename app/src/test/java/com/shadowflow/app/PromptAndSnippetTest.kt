@@ -76,4 +76,21 @@ class PromptAndSnippetTest {
         assertEquals(5, SnippetExpander.countWords("Kal 5 baje milte hain"))
         assertEquals(4, SnippetExpander.countWords("आज शाम मिलते हैं"))
     }
+
+    @Test
+    fun `SnippetExpander handles symbol triggers and normalizes exact dictionary casing`() {
+        val snippets = listOf(
+            VoiceSnippet(triggerPhrase = "@email", expansionText = "contact@shadowflow.app")
+        )
+        val dictionary = listOf(
+            DictionaryEntry(term = "Shadow Flow", spokenAliases = "")
+        )
+
+        val output = SnippetExpander.applyDictionaryAndSnippets(
+            "open shadow flow or send to @email",
+            dictionary,
+            snippets
+        )
+        assertEquals("open Shadow Flow or send to contact@shadowflow.app", output)
+    }
 }

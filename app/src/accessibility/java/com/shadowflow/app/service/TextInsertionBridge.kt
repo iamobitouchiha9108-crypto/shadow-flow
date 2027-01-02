@@ -36,10 +36,21 @@ object TextInsertionBridge {
         return false
     }
 
+    fun isImeEnabledInSettings(context: Context): Boolean = isServiceEnabled(context)
+
     fun isServiceConnected(): Boolean = ShadowFlowAccessibilityService.instance != null
 
     fun openEnableSettings(context: Context) {
-        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun insertText(text: String): InsertionOutcome? {

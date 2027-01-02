@@ -78,7 +78,7 @@ enum class AiProvider(
         displayName = "OpenAI",
         baseUrl = "https://api.openai.com/v1",
         defaultWhisperModel = "whisper-1",
-        whisperModels = listOf("whisper-1", "gpt-4o-mini-transcribe"),
+        whisperModels = listOf("whisper-1", "gpt-transcribe", "gpt-4o-mini-transcribe"),
         defaultCleanupModel = "gpt-4o-mini",
         cleanupModels = listOf("gpt-4o-mini", "gpt-4o"),
         keyHint = "sk-..."
@@ -136,7 +136,7 @@ enum class BubbleVisibilityMode(
 ) {
     WHEN_KEYBOARD_OPEN(
         displayName = "When keyboard is open",
-        description = "Recommended: appears automatically when an on-screen keyboard is active."
+        description = "Auto-shows with Accessibility or Shadow Flow Keyboard (use Always visible for Gboard in Direct edition)."
     ),
     WHEN_FIELD_FOCUSED(
         displayName = "When text field is focused",

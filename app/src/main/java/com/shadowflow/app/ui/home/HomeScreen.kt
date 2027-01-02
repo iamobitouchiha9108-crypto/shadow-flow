@@ -80,6 +80,7 @@ fun HomeScreen(
     playgroundText: String,
     onToggleBubbleService: (Boolean) -> Unit,
     onOpenPermissionsSetup: () -> Unit,
+    onOpenApiKeySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onSelectMode: (DictationMode) -> Unit,
     onSelectScript: (HinglishScript) -> Unit,
@@ -185,11 +186,22 @@ fun HomeScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = IndigoPulse),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Fix Permissions")
+                            Text(
+                                if (!permissions.hasAccessibilityPermission &&
+                                    permissions.hasMicPermission &&
+                                    permissions.hasOverlayPermission &&
+                                    com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD &&
+                                    permissions.isImeEnabledInSettings
+                                ) {
+                                    "Switch Keyboard"
+                                } else {
+                                    "Fix Permissions"
+                                }
+                            )
                         }
                     }
                     if (!hasSavedKey) {
-                        OutlinedButton(onClick = onOpenPermissionsSetup) {
+                        OutlinedButton(onClick = onOpenApiKeySettings) {
                             Text("Add API Key")
                         }
                     }

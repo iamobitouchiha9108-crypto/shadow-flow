@@ -87,10 +87,26 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
     val isTestingKey by viewModel.isTestingKey.collectAsStateWithLifecycle()
     val keyTestMessage by viewModel.keyTestMessage.collectAsStateWithLifecycle()
 
+    var currentTab by rememberSaveable { mutableIntStateOf(0) }
+    var pendingActionAfterMic by rememberSaveable { mutableIntStateOf(0) } // 1 = wake word, 2 = in-app pad
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
         viewModel.refreshPermissions()
+        if (granted) {
+            when (pendingActionAfterMic) {
+                1 -> viewModel.setWakeWordEnabled(true)
+                2 -> viewModel.toggleInAppDictation()
+            }
+        } else if (pendingActionAfterMic != 0) {
+            android.widget.Toast.makeText(
+                context,
+                "Allow Microphone in App Info if prompt didn't appear.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+        pendingActionAfterMic = 0
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -110,22 +126,29 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(settings.onboardingCompleted, permissions.hasOverlayPermission) {
+    LaunchedEffect(
+        settings.onboardingCompleted,
+        settings.bubbleServiceEnabled,
+        permissions.hasOverlayPermission
+    ) {
         if (settings.onboardingCompleted) {
             viewModel.syncOverlayService()
         }
     }
 
-    val openOverlaySettings = {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:${context.packageName}")
-        )
-        context.startActivity(intent)
-    }
-
-    val openAccessibilitySettings = {
-        com.shadowflow.app.service.TextInsertionBridge.openEnableSettings(context)
+    fun startActivitySafely(primary: Intent, fallback: Intent? = null, errorMsg: String) {
+        try {
+            context.startActivity(primary)
+        } catch (_: Exception) {
+            if (fallback != null) {
+                try {
+                    context.startActivity(fallback)
+                    return
+                } catch (_: Exception) {
+                }
+            }
+            android.widget.Toast.makeText(context, errorMsg, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     val openAppInfo = {
@@ -133,7 +156,20 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:${context.packageName}")
         )
-        context.startActivity(intent)
+        startActivitySafely(intent, errorMsg = "Open System Settings → Apps → Shadow Flow.")
+    }
+
+    val openOverlaySettings = {
+        val primary = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        val fallback = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+        startActivitySafely(primary, fallback, "Enable Display Over Other Apps in Settings.")
+    }
+
+    val openAccessibilitySettings = {
+        com.shadowflow.app.service.TextInsertionBridge.openEnableSettings(context)
     }
 
     val requestNotifications = {
@@ -149,23 +185,28 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
             hasSavedKey = hasSavedKeyMap[settings.provider] == true,
             isTestingKey = isTestingKey,
             keyTestMessage = keyTestMessage,
-            onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            onRequestMic = {
+                pendingActionAfterMic = 0
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
             onRequestOverlay = openOverlaySettings,
             onOpenAccessibility = openAccessibilitySettings,
             onOpenAppInfoForRestricted = openAppInfo,
             onRequestNotifications = requestNotifications,
             onSelectProvider = viewModel::setProvider,
             onTestAndSaveKey = { entered -> viewModel.testAndSaveApiKey(settings.provider, entered) },
-            onFinish = { viewModel.completeOnboarding() }
+            onFinish = { draftKey -> viewModel.completeOnboarding(draftKey) }
         )
         return
     }
 
-    var currentTab by rememberSaveable { mutableIntStateOf(0) }
-
     val openBatterySettings = {
-        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        context.startActivity(intent)
+        val primary = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        val fallback = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+        startActivitySafely(primary, fallback, "Set Shadow Flow battery to Unrestricted in Settings.")
     }
 
     Scaffold(
@@ -234,19 +275,28 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
                         }
                     },
                     onOpenPermissionsSetup = { viewModel.reopenOnboarding() },
+                    onOpenApiKeySettings = { currentTab = 3 },
                     onOpenAccessibilitySettings = openAccessibilitySettings,
                     onSelectMode = viewModel::setDictationMode,
                     onSelectScript = viewModel::setHinglishScript,
                     onRetryItem = viewModel::retryHistoryItem,
                     onDeletePending = viewModel::deleteHistoryItem,
                     onUndoLastInsert = viewModel::undoLastInsert,
-                    onToggleInAppDictation = viewModel::toggleInAppDictation,
+                    onToggleInAppDictation = {
+                        if (!permissions.hasMicPermission) {
+                            pendingActionAfterMic = 2
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            viewModel.toggleInAppDictation()
+                        }
+                    },
                     onPlaygroundTextChange = viewModel::updatePlaygroundText,
-                    onCopyPlayground = { viewModel.copyTextToClipboard(playgroundText) },
+                    onCopyPlayground = { viewModel.copyTextToClipboard(playgroundText, showInAppFeedback = true) },
                     onSetHandsFreeAutoSend = viewModel::setHandsFreeAutoSend,
                     onSetHandsFreeContinuous = viewModel::setHandsFreeContinuous,
                     onSetWakeWordEnabled = { enabled ->
                         if (enabled && !permissions.hasMicPermission) {
+                            pendingActionAfterMic = 1
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
                             viewModel.setWakeWordEnabled(enabled)
@@ -264,7 +314,7 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
                 )
                 2 -> HistoryScreen(
                     items = history,
-                    onCopy = viewModel::copyTextToClipboard,
+                    onCopy = { viewModel.copyTextToClipboard(it) },
                     onDelete = viewModel::deleteHistoryItem,
                     onRetry = viewModel::retryHistoryItem,
                     onClearAll = viewModel::clearHistory
@@ -279,7 +329,9 @@ private fun ShadowFlowRoot(viewModel: MainViewModel) {
                     onSelectWhisperModel = viewModel::setWhisperModel,
                     onSelectCleanupModel = viewModel::setCleanupModel,
                     onSaveApiKey = viewModel::saveApiKey,
-                    onTestAndSaveKey = viewModel::testAndSaveApiKey,
+                    onTestAndSaveKey = { provider, key, onSuccess ->
+                        viewModel.testAndSaveApiKey(provider, key, onSuccess)
+                    },
                     onClearApiKey = viewModel::clearApiKey,
                     onSelectVisibilityMode = viewModel::setBubbleVisibilityMode,
                     onSetHapticFeedback = viewModel::setHapticFeedback,

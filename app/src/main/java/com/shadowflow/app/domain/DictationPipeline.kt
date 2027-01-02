@@ -122,6 +122,62 @@ class DictationPipeline(
         val rawText = transcription.text
         val detectedLang = transcription.detectedLanguage
 
+        return applyModeAndSave(
+            settings = settings,
+            apiKey = apiKey,
+            rawText = rawText,
+            detectedLang = detectedLang,
+            durationMs = durationMs,
+            targetAppPackage = targetAppPackage,
+            targetAppLabel = targetAppLabel,
+            existingPendingHistoryId = existingPendingHistoryId,
+            audioFileToDelete = audioFile,
+            onStatusUpdate = onStatusUpdate
+        )
+    }
+
+    suspend fun processWakeCommandText(
+        rawText: String,
+        targetAppPackage: String,
+        targetAppLabel: String
+    ): PipelineOutcome {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) {
+            return PipelineOutcome.FailedSavedAudio(null, ApiError.AudioTooShortOrSilent, null)
+        }
+        val settings = preferencesRepository.currentSettings()
+        val apiKey = keyVault.getApiKey(settings.provider)?.trim().orEmpty()
+        val estDurationMs = (SnippetExpander.countWords(trimmed) * 420L).coerceAtLeast(1000L)
+
+        return applyModeAndSave(
+            settings = settings,
+            apiKey = apiKey,
+            rawText = trimmed,
+            detectedLang = "auto",
+            durationMs = estDurationMs,
+            targetAppPackage = targetAppPackage,
+            targetAppLabel = targetAppLabel,
+            existingPendingHistoryId = null,
+            audioFileToDelete = null,
+            onStatusUpdate = {}
+        )
+    }
+
+    private suspend fun applyModeAndSave(
+        settings: UserSettings,
+        apiKey: String,
+        rawText: String,
+        detectedLang: String,
+        durationMs: Long,
+        targetAppPackage: String,
+        targetAppLabel: String,
+        existingPendingHistoryId: Long?,
+        audioFileToDelete: File?,
+        onStatusUpdate: (String) -> Unit
+    ): PipelineOutcome {
+        val dictionary = dictionaryDao.getAll()
+        val snippets = snippetDao.getAll()
+
         val finalText = when (settings.dictationMode) {
             DictationMode.RAW -> {
                 SnippetExpander.applyDictionaryAndSnippets(rawText, dictionary, snippets)
@@ -136,7 +192,7 @@ class DictationPipeline(
                 val needsRomanTranslit = settings.hinglishScript == HinglishScript.ROMAN &&
                     LocalTranscriptCleaner.containsDevanagari(localCleaned)
 
-                if (!needsRomanTranslit) {
+                if (!needsRomanTranslit || apiKey.isBlank()) {
                     // Zero LLM tokens used!
                     localCleaned
                 } else {
@@ -171,54 +227,72 @@ class DictationPipeline(
             DictationMode.FORMAL,
             DictationMode.CASUAL,
             DictationMode.TRANSLATE_TO_ENGLISH -> {
-                onStatusUpdate("Polishing (${settings.dictationMode.shortLabel})...")
-                val cleanupResult = executeWithRetry(
-                    onRetry = { attempt, max -> onStatusUpdate("Cleanup retry ($attempt/$max)...") }
-                ) {
-                    cleanupClient.cleanup(
-                        provider = settings.provider,
-                        apiKey = apiKey,
-                        model = settings.cleanupModel,
-                        rawTranscript = rawText,
-                        mode = settings.dictationMode,
-                        hinglishScript = settings.hinglishScript,
-                        detectedLanguage = detectedLang,
-                        dictionary = dictionary,
-                        snippets = snippets,
-                        baseUrlOverride = baseUrlOverride
-                    )
-                }
+                if (apiKey.isBlank()) {
+                    if (settings.dictationMode != DictationMode.TRANSLATE_TO_ENGLISH) {
+                        SnippetExpander.applyDictionaryAndSnippets(
+                            LocalTranscriptCleaner.cleanLocally(rawText),
+                            dictionary,
+                            snippets
+                        )
+                    } else {
+                        return PipelineOutcome.FailedSavedAudio(null, ApiError.MissingApiKey, null)
+                    }
+                } else {
+                    onStatusUpdate("Polishing (${settings.dictationMode.shortLabel})...")
+                    val cleanupResult = executeWithRetry(
+                        onRetry = { attempt, max -> onStatusUpdate("Cleanup retry ($attempt/$max)...") }
+                    ) {
+                        cleanupClient.cleanup(
+                            provider = settings.provider,
+                            apiKey = apiKey,
+                            model = settings.cleanupModel,
+                            rawTranscript = rawText,
+                            mode = settings.dictationMode,
+                            hinglishScript = settings.hinglishScript,
+                            detectedLanguage = detectedLang,
+                            dictionary = dictionary,
+                            snippets = snippets,
+                            baseUrlOverride = baseUrlOverride
+                        )
+                    }
 
-                when (cleanupResult) {
-                    is ApiResult.Success -> SnippetExpander.applyDictionaryAndSnippets(
-                        cleanupResult.data,
-                        dictionary,
-                        snippets
-                    )
-                    is ApiResult.Failure -> {
-                        if (settings.dictationMode != DictationMode.TRANSLATE_TO_ENGLISH) {
-                            // Never lose user's dictation if optional tone-polish hits rate limit/404
-                            SnippetExpander.applyDictionaryAndSnippets(
-                                LocalTranscriptCleaner.cleanLocally(rawText),
-                                dictionary,
-                                snippets
-                            )
-                        } else {
-                            val savedId = persistPendingFailure(
-                                existingId = existingPendingHistoryId,
-                                settings = settings,
-                                targetAppPackage = targetAppPackage,
-                                targetAppLabel = targetAppLabel,
-                                durationMs = durationMs,
-                                audioFilePath = audioFile.absolutePath,
-                                error = cleanupResult.error,
-                                rawTranscript = rawText
-                            )
-                            return PipelineOutcome.FailedSavedAudio(
-                                historyId = savedId,
-                                error = cleanupResult.error,
-                                audioFilePath = audioFile.absolutePath
-                            )
+                    when (cleanupResult) {
+                        is ApiResult.Success -> SnippetExpander.applyDictionaryAndSnippets(
+                            cleanupResult.data,
+                            dictionary,
+                            snippets
+                        )
+                        is ApiResult.Failure -> {
+                            if (settings.dictationMode != DictationMode.TRANSLATE_TO_ENGLISH) {
+                                // Never lose user's dictation if optional tone-polish hits rate limit/404
+                                SnippetExpander.applyDictionaryAndSnippets(
+                                    LocalTranscriptCleaner.cleanLocally(rawText),
+                                    dictionary,
+                                    snippets
+                                )
+                            } else if (audioFileToDelete != null) {
+                                val savedId = persistPendingFailure(
+                                    existingId = existingPendingHistoryId,
+                                    settings = settings,
+                                    targetAppPackage = targetAppPackage,
+                                    targetAppLabel = targetAppLabel,
+                                    durationMs = durationMs,
+                                    audioFilePath = audioFileToDelete.absolutePath,
+                                    error = cleanupResult.error,
+                                    rawTranscript = rawText
+                                )
+                                return PipelineOutcome.FailedSavedAudio(
+                                    historyId = savedId,
+                                    error = cleanupResult.error,
+                                    audioFilePath = audioFileToDelete.absolutePath
+                                )
+                            } else {
+                                return PipelineOutcome.FailedSavedAudio(
+                                    historyId = null,
+                                    error = cleanupResult.error,
+                                    audioFilePath = null
+                                )
+                            }
                         }
                     }
                 }
@@ -226,7 +300,7 @@ class DictationPipeline(
         }
 
         // Transcription + cleanup succeeded; safe to remove temporary audio file.
-        audioFile.delete()
+        audioFileToDelete?.delete()
 
         val wordCount = SnippetExpander.countWords(finalText)
         val entry = DictationHistoryItem(

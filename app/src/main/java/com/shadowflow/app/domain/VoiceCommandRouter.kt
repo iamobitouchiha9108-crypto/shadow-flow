@@ -16,14 +16,49 @@ sealed class VoiceAction {
 object VoiceCommandRouter {
 
     private val WAKE_PREFIX_REGEX = Regex(
-        "^(?:hey|he|hi|ok|okay|hello|o)?\\s*(?:shadow|shado|sadow|sheldon)\\b[,:;!?\\s-]*",
+        "^(?:hey|he|hi|ok|okay|hello|o|हे|ओके)?[,.;:!?\\s-]*(?:shadow|shado|sadow|sheldon|शैडो|शेडो)\\b[,.;:!?\\s-]*",
         RegexOption.IGNORE_CASE
+    )
+
+    private val DEVANAGARI_TERM_MAP = listOf(
+        "व्हाट्सएप बिजनेस" to "whatsapp business",
+        "व्हाट्सएप बिज़नेस" to "whatsapp business",
+        "व्हाट्सएप" to "whatsapp",
+        "व्हाट्सऐप" to "whatsapp",
+        "वॉट्सऐप" to "whatsapp",
+        "टेलीग्राम" to "telegram",
+        "इंस्टाग्राम" to "instagram",
+        "यूट्यूब" to "youtube",
+        "जीमेल" to "gmail",
+        "क्रोम" to "chrome",
+        "मैसेज" to "messages",
+        "सेटिंग्स" to "settings",
+        "कीबोर्ड" to "keyboard",
+        "कीवर्ड" to "keyboard",
+        "पासवर्ड" to "password",
+        "स्क्रीन" to "screen",
+        "लॉक" to "lock",
+        "खोल दो" to "khol do",
+        "खोलो" to "kholo",
+        "खोल" to "khol",
+        "चलाओ" to "chalu karo",
+        "चालू करो" to "chalu karo",
+        "बंद करो" to "band karo",
+        "बंद कर दो" to "band karo",
+        "रुको" to "ruko",
+        "मेरा" to "mera",
+        "मारा" to "mara",
+        "का" to "ka",
+        "पर" to "par",
+        "पे" to "pe",
+        "में" to "me"
     )
 
     private val LOCK_SCREEN_PHRASES = listOf(
         "password khol", "screen ka password", "screen password", "lock khol",
-        "screen unlock", "unlock screen", "unlock phone", "phone unlock",
-        "mara password", "mera password", "pin khol", "pin daal"
+        "screen unlock", "unlock screen", "unlock phone", "phone unlock", "phone lock",
+        "screen lock", "mara password", "mera password", "pin khol", "pin daal",
+        "open password", "open lock"
     )
 
     private val STOP_PHRASES = setOf(
@@ -44,8 +79,7 @@ object VoiceCommandRouter {
 
     /**
      * Parses speech received from the wake listener (or prefixed by "Hey Shadow").
-     * When [requireWakePrefix] is true, ignores ordinary speech that doesn't start with "Hey Shadow"
-     * (or an explicit wake-free stop/app command only when requested).
+     * When [requireWakePrefix] is true, ignores ordinary speech that doesn't start with "Hey Shadow".
      */
     fun parse(rawSpeech: String, requireWakePrefix: Boolean): VoiceAction {
         val trimmed = rawSpeech.trim()
@@ -66,10 +100,20 @@ object VoiceCommandRouter {
             return if (wakeMatch != null) VoiceAction.StartDictation else VoiceAction.None
         }
 
-        val normalized = commandBody.lowercase()
-            .replace(Regex("[.,!?।]"), " ")
+        var normalized = commandBody.lowercase()
+            .replace("what's app", "whatsapp")
+            .replace("whats app", "whatsapp")
+            .replace("what app", "whatsapp")
+            .replace(Regex("[.,!?।'\"]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+
+        for ((hi, latin) in DEVANAGARI_TERM_MAP) {
+            if (normalized.contains(hi)) {
+                normalized = normalized.replace(hi, latin)
+            }
+        }
+        normalized = normalized.replace(Regex("\\s+"), " ").trim()
 
         // 1. Honest handling for lock-screen password requests (blocked by Android OS security)
         if (LOCK_SCREEN_PHRASES.any { normalized.contains(it) }) {

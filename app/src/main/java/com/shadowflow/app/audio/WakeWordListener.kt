@@ -34,36 +34,47 @@ class WakeWordListener(
     }
 
     fun start() {
-        mainHandler.post {
-            if (shouldRun) return@post
+        runOnMain {
+            if (shouldRun) return@runOnMain
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED
             ) {
                 onAvailabilityError("Grant Microphone permission for Hey Shadow wake mode.")
-                return@post
+                return@runOnMain
             }
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 onAvailabilityError("Android Speech Services unavailable on this device. Use tap / Auto-Send Hands-Free.")
-                return@post
+                return@runOnMain
             }
             shouldRun = true
+            consecutiveErrors = 0
             startRecognitionCycle()
         }
     }
 
     fun pauseForWhisper() {
-        mainHandler.post {
+        runOnMain {
             shouldRun = false
             destroyRecognizer()
         }
     }
 
     fun stop() {
-        mainHandler.post {
+        runOnMain {
             shouldRun = false
             destroyRecognizer()
         }
     }
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post { block() }
+        }
+    }
+
+    private var consecutiveErrors = 0
 
     private fun startRecognitionCycle() {
         if (!shouldRun || isListeningActive) return
@@ -77,14 +88,17 @@ class WakeWordListener(
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
             }
             isListeningActive = true
             sr.startListening(intent)
         } catch (_: Exception) {
             isListeningActive = false
-            scheduleRestart(1600L)
+            scheduleRestart(2000L)
         }
     }
 
@@ -117,12 +131,15 @@ class WakeWordListener(
             val action = VoiceCommandRouter.parse(text, requireWakePrefix = true)
             if (action != VoiceAction.None) {
                 val now = System.currentTimeMillis()
-                // Debounce duplicate partial+final fires within 1.5s
-                if (!isFinal && action is VoiceAction.StartDictation && now - lastTriggerMs < 1500L) {
+                // Only act on complete utterances or explicit non-prefix commands once stabilized
+                // so partial "Hey Shadow" never cuts off "WhatsApp par keyboard kholo".
+                if (!isFinal && action is VoiceAction.StartDictation) {
                     return
                 }
-                if (isFinal || action is VoiceAction.StartDictation || action is VoiceAction.OpenTarget || action is VoiceAction.LockScreenBlocked || action is VoiceAction.StopHandsFree) {
+                if (isFinal) {
+                    if (now - lastTriggerMs < 900L) return
                     lastTriggerMs = now
+                    shouldRun = false
                     destroyRecognizer()
                     onVoiceAction(action, text)
                     return
@@ -142,23 +159,39 @@ class WakeWordListener(
 
         override fun onError(error: Int) {
             isListeningActive = false
+            consecutiveErrors++
             val delay = when (error) {
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1600L
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     shouldRun = false
                     onAvailabilityError("Microphone permission denied.")
                     return
                 }
-                else -> 450L
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 2200L
+                SpeechRecognizer.ERROR_AUDIO,
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    if (consecutiveErrors >= 5) {
+                        shouldRun = false
+                        onAvailabilityError("Speech recognition service paused due to mic error.")
+                        return
+                    }
+                    2400L
+                }
+                SpeechRecognizer.ERROR_NETWORK,
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                SpeechRecognizer.ERROR_SERVER -> 3000L
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 950L
+                else -> 1500L
             }
             scheduleRestart(delay)
         }
 
         override fun onResults(results: Bundle?) {
             isListeningActive = false
+            consecutiveErrors = 0
             handleMatches(results, isFinal = true)
             if (shouldRun) {
-                scheduleRestart(350L)
+                scheduleRestart(500L)
             }
         }
 

@@ -2,6 +2,7 @@ package com.shadowflow.app.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,7 +65,7 @@ fun SettingsScreen(
     onSelectWhisperModel: (String) -> Unit,
     onSelectCleanupModel: (String) -> Unit,
     onSaveApiKey: (AiProvider, String) -> Unit,
-    onTestAndSaveKey: (AiProvider, String) -> Unit,
+    onTestAndSaveKey: (AiProvider, String, () -> Unit) -> Unit,
     onClearApiKey: (AiProvider) -> Unit,
     onSelectVisibilityMode: (BubbleVisibilityMode) -> Unit,
     onSetHapticFeedback: (Boolean) -> Unit,
@@ -217,8 +218,9 @@ fun SettingsScreen(
 
                 OutlinedButton(
                     onClick = {
-                        onTestAndSaveKey(settings.provider, apiKeyDraft)
-                        if (apiKeyDraft.isNotBlank()) apiKeyDraft = ""
+                        onTestAndSaveKey(settings.provider, apiKeyDraft) {
+                            apiKeyDraft = ""
+                        }
                     },
                     enabled = !isTestingKey,
                     modifier = Modifier.weight(1f)
@@ -264,6 +266,7 @@ fun SettingsScreen(
                             if (settings.bubbleVisibilityMode == mode) IndigoPulse else SubtleBorder,
                             RoundedCornerShape(10.dp)
                         )
+                        .clickable { onSelectVisibilityMode(mode) }
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically

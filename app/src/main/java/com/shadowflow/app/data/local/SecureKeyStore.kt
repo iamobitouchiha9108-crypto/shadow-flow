@@ -36,17 +36,35 @@ class SecureKeyStore(context: Context) : KeyVault {
             clearApiKey(provider)
             return
         }
+        val payload = try {
+            encryptPayload(trimmed)
+        } catch (_: Exception) {
+            // If OS upgrade or OEM lock change invalidated the Keystore key, regenerate once and retry.
+            deleteSecretKeyQuietly()
+            encryptPayload(trimmed)
+        }
+        prefs.edit().putString(keyFor(provider), payload).apply()
+    }
+
+    private fun encryptPayload(value: String): String {
         val secretKey = getOrCreateSecretKey()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey)
         val iv = cipher.iv
-        val encrypted = cipher.doFinal(trimmed.toByteArray(StandardCharsets.UTF_8))
+        val encrypted = cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
 
-        val payload = Base64.encodeToString(iv, Base64.NO_WRAP) +
+        return Base64.encodeToString(iv, Base64.NO_WRAP) +
             ":" +
             Base64.encodeToString(encrypted, Base64.NO_WRAP)
+    }
 
-        prefs.edit().putString(keyFor(provider), payload).apply()
+    private fun deleteSecretKeyQuietly() {
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+            }
+        }
     }
 
     override fun getApiKey(provider: AiProvider): String? {

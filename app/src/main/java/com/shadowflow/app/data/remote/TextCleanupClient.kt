@@ -86,9 +86,9 @@ class TextCleanupClient(
     ): ApiResult<String> {
         val payload = JSONObject().apply {
             put("model", model)
-            put("temperature", 0.0)
+            put("temperature", 0.2)
             if (provider == AiProvider.GROQ) {
-                put("max_completion_tokens", 320)
+                put("max_completion_tokens", 1024)
                 when {
                     model.startsWith("openai/gpt-oss") -> {
                         put("reasoning_effort", "low")
@@ -100,7 +100,7 @@ class TextCleanupClient(
                     }
                 }
             } else {
-                put("max_tokens", 320)
+                put("max_tokens", 512)
             }
             put(
                 "messages",
@@ -129,14 +129,16 @@ class TextCleanupClient(
 
                 val json = JSONObject(rawBody)
                 val choices = json.optJSONArray("choices")
-                val content = choices
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content", "")
-                    ?.let { stripThinkTags(it) }
-                    ?.let { stripAccidentalQuotes(it, rawTranscript) }
-                    ?.trim()
-                    .orEmpty()
+                val msgObj = choices?.optJSONObject(0)?.optJSONObject("message")
+                val rawContent = if (msgObj != null && !msgObj.isNull("content")) {
+                    msgObj.optString("content", "")
+                } else {
+                    ""
+                }
+                val content = rawContent
+                    .let { stripThinkTags(it) }
+                    .let { stripAccidentalQuotes(it, rawTranscript) }
+                    .trim()
 
                 if (content.isBlank()) {
                     ApiResult.Success(rawTranscript.trim())

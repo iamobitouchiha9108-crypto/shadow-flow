@@ -46,7 +46,11 @@ class PreferencesRepository(private val context: Context) {
             ?: HinglishScript.ROMAN
         val visibility = prefs[KEY_VISIBILITY]?.let {
             runCatching { BubbleVisibilityMode.valueOf(it) }.getOrNull()
-        } ?: BubbleVisibilityMode.WHEN_KEYBOARD_OPEN
+        } ?: if (com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD) {
+            BubbleVisibilityMode.ALWAYS_ON
+        } else {
+            BubbleVisibilityMode.WHEN_KEYBOARD_OPEN
+        }
 
         UserSettings(
             provider = provider,

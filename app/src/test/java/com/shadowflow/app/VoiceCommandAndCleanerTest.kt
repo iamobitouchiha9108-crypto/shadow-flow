@@ -4,6 +4,7 @@ import com.shadowflow.app.domain.LocalTranscriptCleaner
 import com.shadowflow.app.domain.VoiceAction
 import com.shadowflow.app.domain.VoiceCommandRouter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -55,5 +56,33 @@ class VoiceCommandAndCleanerTest {
     fun `local cleaner strips fillers while protecting Hinglish aa raha`() {
         val cleaned = LocalTranscriptCleaner.cleanLocally("Um, main aa raha hoon, uh aa please wait hmm.")
         assertEquals("Main aa raha hoon, please wait.", cleaned)
+    }
+
+    @Test
+    fun `whisper punctuation and Devanagari Hey Shadow commands parse cleanly`() {
+        val punctuated = VoiceCommandRouter.parse("Hey, Shadow. WhatsApp kholo.", requireWakePrefix = true)
+        assertTrue(punctuated is VoiceAction.OpenTarget)
+        assertEquals("whatsapp", (punctuated as VoiceAction.OpenTarget).appQuery)
+
+        val devanagariKb = VoiceCommandRouter.parse("हे शैडो व्हाट्सएप पर कीबोर्ड खोलो", requireWakePrefix = true)
+        assertTrue(devanagariKb is VoiceAction.OpenTarget)
+        assertEquals("whatsapp", (devanagariKb as VoiceAction.OpenTarget).appQuery)
+        assertTrue(devanagariKb.openKeyboard)
+
+        val devanagariLock = VoiceCommandRouter.parse("शैडो स्क्रीन का पासवर्ड खोल दो", requireWakePrefix = true)
+        assertEquals(VoiceAction.LockScreenBlocked, devanagariLock)
+
+        val devanagariStop = VoiceCommandRouter.parse("हे शैडो बंद करो", requireWakePrefix = true)
+        assertEquals(VoiceAction.StopHandsFree, devanagariStop)
+    }
+
+    @Test
+    fun `ErrorMapper handles JSON null error message without returning literal null`() {
+        val err = com.shadowflow.app.data.remote.ErrorMapper.fromHttpStatus(
+            "Groq",
+            400,
+            """{"error":{"message":null}}"""
+        )
+        assertFalse(err.userMessage.contains(": null"))
     }
 }

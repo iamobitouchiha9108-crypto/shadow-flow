@@ -51,8 +51,11 @@ class ShadowFlowAccessibilityService : AccessibilityService() {
             emptyList()
         }
 
+        val bounds = android.graphics.Rect()
         val imeVisible = currentWindows.any { win ->
-            win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            if (win.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) return@any false
+            win.getBoundsInScreen(bounds)
+            bounds.width() > 0 && bounds.height() > 0
         }
 
         val activeNode = findFocusedEditableNode(currentWindows)
@@ -342,8 +345,13 @@ class ShadowFlowAccessibilityService : AccessibilityService() {
                 collectEditableNodes(root, 0, candidates)
             }
         }
-        // Prefer bottom-most visible editable field (e.g. WhatsApp/Telegram message box)
-        return candidates.lastOrNull()
+        if (candidates.isEmpty()) return null
+        val rect = android.graphics.Rect()
+        // Prefer visually bottom-most visible editable field (e.g. WhatsApp/Telegram message box over top search bar)
+        return candidates.maxByOrNull { node ->
+            node.getBoundsInScreen(rect)
+            rect.bottom
+        }
     }
 
     private fun collectEditableNodes(node: AccessibilityNodeInfo, depth: Int, out: MutableList<AccessibilityNodeInfo>) {

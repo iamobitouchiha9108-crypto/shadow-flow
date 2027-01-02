@@ -42,6 +42,7 @@ data class PermissionSnapshot(
     val hasMicPermission: Boolean = false,
     val hasOverlayPermission: Boolean = false,
     val hasAccessibilityPermission: Boolean = false,
+    val isImeEnabledInSettings: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val isBatteryUnrestricted: Boolean = true
 ) {
@@ -141,6 +142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             PackageManager.PERMISSION_GRANTED
         val overlay = Settings.canDrawOverlays(ctx)
         val accessibility = isAccessibilityServiceEnabled(ctx)
+        val imeInSettings = TextInsertionBridge.isImeEnabledInSettings(ctx)
         val notif = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
@@ -153,6 +155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasMicPermission = mic,
             hasOverlayPermission = overlay,
             hasAccessibilityPermission = accessibility,
+            isImeEnabledInSettings = imeInSettings,
             hasNotificationPermission = notif,
             isBatteryUnrestricted = batteryUnrestricted
         )
@@ -160,13 +163,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncOverlayService(fromForegroundUi: Boolean = true) {
-        val ctx = getApplication<Application>()
-        val s = settings.value
-        val snap = _permissions.value
-        if (s.onboardingCompleted && s.bubbleServiceEnabled && snap.hasOverlayPermission) {
-            OverlayBubbleService.start(ctx, fromForegroundUi = fromForegroundUi)
-        } else if (!s.bubbleServiceEnabled || !snap.hasOverlayPermission) {
-            OverlayBubbleService.stop(ctx)
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val s = prefs.currentSettings()
+            val hasOverlay = Settings.canDrawOverlays(ctx)
+            if (s.onboardingCompleted && s.bubbleServiceEnabled && hasOverlay) {
+                OverlayBubbleService.start(ctx, fromForegroundUi = fromForegroundUi)
+            } else if (!s.bubbleServiceEnabled || !hasOverlay) {
+                OverlayBubbleService.stop(ctx)
+            }
         }
     }
 
@@ -225,8 +230,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setWakeWordEnabled(enabled) }
     }
 
-    fun completeOnboarding() {
+    fun completeOnboarding(unsavedDraftKey: String = "") {
         viewModelScope.launch {
+            val s = prefs.currentSettings()
+            val trimmedDraft = unsavedDraftKey.trim()
+            if (trimmedDraft.isNotEmpty() && !keyStore.hasApiKey(s.provider)) {
+                keyStore.saveApiKey(s.provider, trimmedDraft)
+                _hasSavedKeyMap.value = refreshSavedKeyMap()
+            }
             prefs.setOnboardingCompleted(true)
             syncOverlayService()
         }
@@ -251,7 +262,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun testAndSaveApiKey(provider: AiProvider, enteredKey: String) {
+    fun testAndSaveApiKey(provider: AiProvider, enteredKey: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _isTestingKey.value = true
             _keyTestMessage.value = null
@@ -266,6 +277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     keyStore.saveApiKey(provider, keyToTest)
                     _hasSavedKeyMap.value = refreshSavedKeyMap()
                     _keyTestMessage.value = true to "${provider.displayName} key verified and encrypted!"
+                    onSuccess()
                 }
                 is ApiResult.Failure -> {
                     _keyTestMessage.value = false to res.error.userMessage
@@ -294,19 +306,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun startInAppDictation() {
-        if (!_permissions.value.hasMicPermission) {
+    private fun startInAppDictation(retryCount: Int = 0) {
+        val ctx = getApplication<Application>()
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
             _inAppStatus.value = "Grant Microphone permission first."
             return
         }
-        val started = app.wavRecorder.startRecording()
-        _inAppStatus.value = if (started) "Listening..." else "Could not open microphone."
+        viewModelScope.launch {
+            DictationStateBus.setExternalRecordingActive(true)
+            val s = prefs.currentSettings()
+            val autoSilenceMs = if (s.handsFreeAutoSend) 1350L else 0L
+            val started = app.wavRecorder.startRecording(
+                autoStopSilenceMs = autoSilenceMs,
+                onSilencePause = {
+                    if (app.wavRecorder.isRecording.value) {
+                        stopInAppDictation()
+                    }
+                }
+            )
+            if (!started) {
+                if (retryCount == 0) {
+                    kotlinx.coroutines.delay(180L)
+                    if (!app.wavRecorder.isRecording.value) {
+                        startInAppDictation(retryCount = 1)
+                    }
+                } else {
+                    DictationStateBus.setExternalRecordingActive(false)
+                    _inAppStatus.value = "Could not open microphone."
+                }
+            } else {
+                _inAppStatus.value = if (autoSilenceMs > 0L) {
+                    "Listening — auto-stops on pause..."
+                } else {
+                    "Listening..."
+                }
+            }
+        }
     }
 
     private fun stopInAppDictation() {
         viewModelScope.launch {
             _inAppStatus.value = "Stopping..."
             val recorded = app.wavRecorder.stopRecording()
+            DictationStateBus.setExternalRecordingActive(false)
             if (recorded == null) {
                 _inAppStatus.value = "No audio recorded."
                 return@launch
@@ -321,9 +365,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (outcome) {
                 is PipelineOutcome.ReadyToInsert -> {
+                    val rawCmd = com.shadowflow.app.domain.VoiceCommandRouter.parse(outcome.rawTranscript, requireWakePrefix = true)
+                    val finalCmd = com.shadowflow.app.domain.VoiceCommandRouter.parse(outcome.finalText, requireWakePrefix = true)
+                    val cmd = when {
+                        rawCmd != com.shadowflow.app.domain.VoiceAction.None &&
+                            rawCmd !is com.shadowflow.app.domain.VoiceAction.DictateText -> rawCmd
+                        finalCmd != com.shadowflow.app.domain.VoiceAction.None &&
+                            finalCmd !is com.shadowflow.app.domain.VoiceAction.DictateText -> finalCmd
+                        finalCmd is com.shadowflow.app.domain.VoiceAction.DictateText -> finalCmd
+                        else -> rawCmd
+                    }
+                    when (cmd) {
+                        is com.shadowflow.app.domain.VoiceAction.LockScreenBlocked -> {
+                            _inAppStatus.value = "Android security blocks apps from unlocking screen PIN/password."
+                            return@launch
+                        }
+                        is com.shadowflow.app.domain.VoiceAction.OpenTarget -> {
+                            val ctx = getApplication<Application>()
+                            val launched = if (cmd.appQuery.isNotBlank()) {
+                                com.shadowflow.app.service.AppLauncherHelper.launchApp(ctx, cmd.appQuery)
+                            } else {
+                                null
+                            }
+                            _inAppStatus.value = if (launched != null) {
+                                "Opened $launched"
+                            } else {
+                                "App '${cmd.appQuery}' not found on device."
+                            }
+                            return@launch
+                        }
+                        else -> {}
+                    }
+                    val textToAppend = if (cmd is com.shadowflow.app.domain.VoiceAction.DictateText) {
+                        cmd.text
+                    } else {
+                        outcome.finalText
+                    }
                     val prev = _inAppPlaygroundText.value
                     val sep = if (prev.isNotBlank() && !prev.endsWith(" ") && !prev.endsWith("\n")) " " else ""
-                    _inAppPlaygroundText.value = prev + sep + outcome.finalText
+                    _inAppPlaygroundText.value = prev + sep + textToAppend
                     _inAppStatus.value = "Transcribed (${outcome.detectedLanguage}, ${outcome.wordCount} words)"
                 }
                 is PipelineOutcome.FailedSavedAudio -> {
@@ -353,9 +433,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cleanTerm = term.trim()
         if (cleanTerm.isEmpty()) return
         viewModelScope.launch {
-            db.dictionaryDao().insert(
-                DictionaryEntry(term = cleanTerm, spokenAliases = aliases.trim())
-            )
+            val existing = db.dictionaryDao().getAll().firstOrNull {
+                it.term.equals(cleanTerm, ignoreCase = true)
+            }
+            if (existing != null) {
+                val mergedAliases = (existing.spokenAliases.split(",", ";") + aliases.split(",", ";"))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                    .joinToString(", ")
+                db.dictionaryDao().insert(existing.copy(term = cleanTerm, spokenAliases = mergedAliases))
+            } else {
+                db.dictionaryDao().insert(
+                    DictionaryEntry(term = cleanTerm, spokenAliases = aliases.trim())
+                )
+            }
         }
     }
 
@@ -368,7 +460,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val e = expansion.trim()
         if (t.isEmpty() || e.isEmpty()) return
         viewModelScope.launch {
-            db.snippetDao().insert(VoiceSnippet(triggerPhrase = t, expansionText = e))
+            val existing = db.snippetDao().getAll().firstOrNull {
+                it.triggerPhrase.equals(t, ignoreCase = true)
+            }
+            if (existing != null) {
+                db.snippetDao().insert(existing.copy(triggerPhrase = t, expansionText = e))
+            } else {
+                db.snippetDao().insert(VoiceSnippet(triggerPhrase = t, expansionText = e))
+            }
         }
     }
 
@@ -392,10 +491,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun copyTextToClipboard(text: String) {
+    fun copyTextToClipboard(text: String, showInAppFeedback: Boolean = false) {
         val ctx = getApplication<Application>()
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Shadow Flow", text))
+        if (showInAppFeedback) {
+            _inAppStatus.value = "Copied to clipboard!"
+        }
     }
 
     fun undoLastInsert() {

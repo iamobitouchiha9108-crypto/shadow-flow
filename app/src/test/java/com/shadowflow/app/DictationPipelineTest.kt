@@ -324,7 +324,7 @@ class DictationPipelineTest {
         assertEquals("openai/gpt-oss-120b", json.getString("model"))
         assertEquals("low", json.getString("reasoning_effort"))
         assertFalse(json.getBoolean("include_reasoning"))
-        assertEquals(320, json.getInt("max_completion_tokens"))
+        assertEquals(1024, json.getInt("max_completion_tokens"))
     }
 
     @Test
@@ -360,5 +360,86 @@ class DictationPipelineTest {
         ) as PipelineOutcome.ReadyToInsert
 
         assertEquals("Kal 5 baje milte hain.", outcome.finalText)
+    }
+
+    @Test
+    fun `JSON null content from reasoning model never outputs literal null string`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_null_guard_token")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setCleanupModel("openai/gpt-oss-20b")
+        prefs.setDictationMode(DictationMode.TRANSLATE_TO_ENGLISH)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"Kal subah milte hain","language":"hi"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":null}}]}"""
+            )
+        )
+
+        val audio = createTempWavFile()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1200L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("Kal subah milte hain", outcome.finalText)
+        assertFalse(outcome.finalText.equals("null", ignoreCase = true))
+    }
+
+    @Test
+    fun `processWakeCommandText cleans fillers, applies snippets, and records history`() = runTest {
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setDictationMode(DictationMode.CLEAN)
+        prefs.setHinglishScript(HinglishScript.ROMAN)
+        db.snippetDao().insert(
+            com.shadowflow.app.data.model.VoiceSnippet(
+                triggerPhrase = "my mail",
+                expansionText = "hello@shadowflow.app"
+            )
+        )
+
+        val outcome = pipeline.processWakeCommandText(
+            rawText = "Um send to my mail hmm",
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("send to hello@shadowflow.app", outcome.finalText)
+        val saved = db.historyDao().getById(outcome.historyId)
+        assertEquals("WhatsApp", saved?.targetAppLabel)
+        assertEquals("send to hello@shadowflow.app", saved?.finalText)
+    }
+
+    @Test
+    fun `validateApiKey catches Groq vs OpenAI key mismatch cleanly`() = runTest {
+        val client = WhisperClient(OkHttpClient())
+        val mismatchOpenAi = client.validateApiKey(
+            AiProvider.OPENAI,
+            "gsk_fake_groq_key_123456",
+            baseUrlOverride = server.url("/").toString()
+        )
+        assertTrue(mismatchOpenAi is com.shadowflow.app.data.remote.ApiResult.Failure)
+        assertTrue(
+            (mismatchOpenAi as com.shadowflow.app.data.remote.ApiResult.Failure)
+                .error.userMessage.contains("Groq", ignoreCase = true)
+        )
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `default bubble visibility matches build flavor`() = runTest {
+        val expected = if (com.shadowflow.app.service.TextInsertionBridge.IS_DIRECT_IME_BUILD) {
+            com.shadowflow.app.data.model.BubbleVisibilityMode.ALWAYS_ON
+        } else {
+            com.shadowflow.app.data.model.BubbleVisibilityMode.WHEN_KEYBOARD_OPEN
+        }
+        assertEquals(expected, prefs.currentSettings().bubbleVisibilityMode)
     }
 }
