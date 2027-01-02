@@ -44,10 +44,61 @@ class TextCleanupClient(
             snippets = snippets
         )
         val userMessage = PromptBuilder.buildCleanupUserMessage(rawTranscript)
+        val baseUrl = (baseUrlOverride ?: provider.baseUrl).trimEnd('/')
 
+        val primaryModel = provider.resolveCleanupModel(model)
+        val primaryResult = executeCleanupRequest(
+            provider = provider,
+            apiKey = apiKey,
+            model = primaryModel,
+            baseUrl = baseUrl,
+            systemPrompt = systemPrompt,
+            userMessage = userMessage,
+            rawTranscript = rawTranscript
+        )
+
+        if (primaryResult is ApiResult.Failure &&
+            primaryResult.error.httpStatus == 404 &&
+            primaryModel != provider.defaultCleanupModel
+        ) {
+            return@withContext executeCleanupRequest(
+                provider = provider,
+                apiKey = apiKey,
+                model = provider.defaultCleanupModel,
+                baseUrl = baseUrl,
+                systemPrompt = systemPrompt,
+                userMessage = userMessage,
+                rawTranscript = rawTranscript
+            )
+        }
+
+        primaryResult
+    }
+
+    private fun executeCleanupRequest(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        baseUrl: String,
+        systemPrompt: String,
+        userMessage: String,
+        rawTranscript: String
+    ): ApiResult<String> {
         val payload = JSONObject().apply {
             put("model", model)
             put("temperature", 0.0)
+            if (provider == AiProvider.GROQ) {
+                when {
+                    model.startsWith("openai/gpt-oss") -> {
+                        put("reasoning_effort", "low")
+                        put("include_reasoning", false)
+                    }
+                    model.startsWith("qwen/qwen3") -> {
+                        put("reasoning_effort", "none")
+                        put("reasoning_format", "hidden")
+                    }
+                }
+            }
             put(
                 "messages",
                 JSONArray().apply {
@@ -57,7 +108,6 @@ class TextCleanupClient(
             )
         }
 
-        val baseUrl = (baseUrlOverride ?: provider.baseUrl).trimEnd('/')
         val request = Request.Builder()
             .url("$baseUrl/chat/completions")
             .header("Authorization", "Bearer $apiKey")
@@ -65,11 +115,11 @@ class TextCleanupClient(
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
 
-        try {
+        return try {
             httpClient.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return@withContext ApiResult.Failure(
+                    return ApiResult.Failure(
                         ErrorMapper.fromHttpStatus(provider.displayName, response.code, rawBody)
                     )
                 }
@@ -80,6 +130,7 @@ class TextCleanupClient(
                     ?.optJSONObject(0)
                     ?.optJSONObject("message")
                     ?.optString("content", "")
+                    ?.let { stripThinkTags(it) }
                     ?.let { stripAccidentalQuotes(it, rawTranscript) }
                     ?.trim()
                     .orEmpty()
@@ -93,6 +144,10 @@ class TextCleanupClient(
         } catch (e: Exception) {
             ApiResult.Failure(ErrorMapper.fromException(e))
         }
+    }
+
+    internal fun stripThinkTags(output: String): String {
+        return output.replace(Regex("(?s)<think>.*?</think>"), "").trim()
     }
 
     internal fun stripAccidentalQuotes(output: String, rawInput: String): String {

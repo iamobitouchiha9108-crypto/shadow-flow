@@ -261,4 +261,78 @@ class DictationPipelineTest {
         assertEquals(0, server.requestCount)
         assertFalse(audio.exists())
     }
+
+    @Test
+    fun `retired groq cleanup model migrates automatically to gpt-oss-120b`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_migrate_token")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setCleanupModel("llama-3.3-70b-versatile")
+        prefs.setDictationMode(DictationMode.TRANSLATE_TO_ENGLISH)
+
+        assertEquals("openai/gpt-oss-120b", prefs.currentSettings().cleanupModel)
+        assertEquals("openai/gpt-oss-20b", AiProvider.GROQ.resolveCleanupModel("llama-3.1-8b-instant"))
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"Kal 5 baje milte hain","language":"hi"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":"Let's meet tomorrow at 5."}}]}"""
+            )
+        )
+
+        val audio = createTempWavFile()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1500L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("Let's meet tomorrow at 5.", outcome.finalText)
+        server.takeRequest() // whisper request
+        val cleanupReq = server.takeRequest()
+        val body = cleanupReq.body.readUtf8()
+        assertTrue("Expected migrated gpt-oss-120b model, got: $body", body.contains("openai/gpt-oss-120b"))
+        assertTrue(body.contains("\"reasoning_effort\":\"low\""))
+        assertTrue(body.contains("\"include_reasoning\":false"))
+    }
+
+    @Test
+    fun `cleanup falls back to default model on 404 and strips think tags`() = runTest {
+        fakeVault.saveApiKey(AiProvider.GROQ, "dummy_fallback_token")
+        prefs.setProvider(AiProvider.GROQ)
+        prefs.setCleanupModel("qwen/qwen3.8-27b")
+        prefs.setDictationMode(DictationMode.CLEAN)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"text":"Kal 5 baje milte hain","language":"hi"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(404).setBody(
+                """{"error":{"message":"The model `qwen/qwen3.8-27b` does not exist"}}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":"<think>reasoning</think>Kal 5 baje milte hain."}}]}"""
+            )
+        )
+
+        val audio = createTempWavFile()
+        val outcome = pipeline.processAudio(
+            audioFile = audio,
+            durationMs = 1500L,
+            peakLevel = 0.5f,
+            targetAppPackage = "com.whatsapp",
+            targetAppLabel = "WhatsApp"
+        ) as PipelineOutcome.ReadyToInsert
+
+        assertEquals("Kal 5 baje milte hain.", outcome.finalText)
+    }
 }

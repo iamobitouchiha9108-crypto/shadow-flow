@@ -70,8 +70,8 @@ enum class AiProvider(
         baseUrl = "https://api.groq.com/openai/v1",
         defaultWhisperModel = "whisper-large-v3-turbo",
         whisperModels = listOf("whisper-large-v3-turbo", "whisper-large-v3"),
-        defaultCleanupModel = "llama-3.3-70b-versatile",
-        cleanupModels = listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant"),
+        defaultCleanupModel = "openai/gpt-oss-120b",
+        cleanupModels = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"),
         keyHint = "gsk_..."
     ),
     OPENAI(
@@ -82,7 +82,52 @@ enum class AiProvider(
         defaultCleanupModel = "gpt-4o-mini",
         cleanupModels = listOf("gpt-4o-mini", "gpt-4o"),
         keyHint = "sk-..."
-    )
+    );
+
+    fun resolveWhisperModel(storedModel: String?): String {
+        val candidate = storedModel?.trim().orEmpty()
+        if (candidate.isEmpty()) return defaultWhisperModel
+
+        if (this == GROQ && candidate == "distil-whisper-large-v3-en") {
+            return "whisper-large-v3-turbo"
+        }
+
+        return if (candidate in whisperModels) candidate else defaultWhisperModel
+    }
+
+    fun resolveCleanupModel(storedModel: String?): String {
+        val candidate = storedModel?.trim().orEmpty()
+        if (candidate.isEmpty()) return defaultCleanupModel
+
+        if (this == GROQ) {
+            val migrated = RETIRED_GROQ_CLEANUP_MIGRATIONS[candidate]
+            if (migrated != null) return migrated
+        }
+
+        return if (candidate in cleanupModels) candidate else defaultCleanupModel
+    }
+
+    companion object {
+        private val RETIRED_GROQ_CLEANUP_MIGRATIONS = mapOf(
+            "llama-3.3-70b-versatile" to "openai/gpt-oss-120b",
+            "llama-3.1-8b-instant" to "openai/gpt-oss-20b",
+            "llama3-70b-8192" to "openai/gpt-oss-120b",
+            "llama3-8b-8192" to "openai/gpt-oss-20b",
+            "qwen/qwen3-32b" to "openai/gpt-oss-120b",
+            "qwen/qwen3.6-27b" to "qwen/qwen3.8-27b",
+            "qwen-qwq-32b" to "openai/gpt-oss-120b",
+            "meta-llama/llama-4-scout-17b-16e-instruct" to "openai/gpt-oss-120b",
+            "meta-llama/llama-4-maverick-17b-128e-instruct" to "openai/gpt-oss-120b",
+            "moonshotai/kimi-k2-instruct" to "openai/gpt-oss-120b",
+            "moonshotai/kimi-k2-instruct-0905" to "openai/gpt-oss-120b",
+            "deepseek-r1-distill-llama-70b" to "openai/gpt-oss-120b",
+            "mistral-saba-24b" to "openai/gpt-oss-120b",
+            "gemma2-9b-it" to "openai/gpt-oss-20b",
+            "mixtral-8x7b-32768" to "openai/gpt-oss-120b",
+            "groq/compound" to "openai/gpt-oss-120b",
+            "groq/compound-mini" to "openai/gpt-oss-20b"
+        )
+    }
 }
 
 enum class BubbleVisibilityMode(

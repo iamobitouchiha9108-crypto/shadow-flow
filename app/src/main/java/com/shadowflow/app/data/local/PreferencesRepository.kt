@@ -47,8 +47,8 @@ class PreferencesRepository(private val context: Context) {
 
         UserSettings(
             provider = provider,
-            whisperModel = prefs[KEY_WHISPER_MODEL] ?: provider.defaultWhisperModel,
-            cleanupModel = prefs[KEY_CLEANUP_MODEL] ?: provider.defaultCleanupModel,
+            whisperModel = provider.resolveWhisperModel(prefs[KEY_WHISPER_MODEL]),
+            cleanupModel = provider.resolveCleanupModel(prefs[KEY_CLEANUP_MODEL]),
             dictationMode = mode,
             hinglishScript = script,
             bubbleVisibilityMode = visibility,
