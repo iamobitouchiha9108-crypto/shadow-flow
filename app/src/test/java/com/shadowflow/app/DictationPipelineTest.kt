@@ -296,9 +296,10 @@ class DictationPipelineTest {
         server.takeRequest() // whisper request
         val cleanupReq = server.takeRequest()
         val body = cleanupReq.body.readUtf8()
-        assertTrue("Expected migrated gpt-oss-120b model, got: $body", body.contains("openai/gpt-oss-120b"))
-        assertTrue(body.contains("\"reasoning_effort\":\"low\""))
-        assertTrue(body.contains("\"include_reasoning\":false"))
+        val json = org.json.JSONObject(body)
+        assertEquals("openai/gpt-oss-120b", json.getString("model"))
+        assertEquals("low", json.getString("reasoning_effort"))
+        assertFalse(json.getBoolean("include_reasoning"))
     }
 
     @Test
