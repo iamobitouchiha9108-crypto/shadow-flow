@@ -21,10 +21,10 @@ class PromptAndSnippetTest {
             dictionary = listOf(DictionaryEntry(term = "Shadow Flow")),
             snippets = listOf(VoiceSnippet(triggerPhrase = "my email", expansionText = "user@example.com"))
         )
-        assertTrue(romanPrompt.contains("HINGLISH / HINDI SCRIPT = ROMAN"))
+        assertTrue(romanPrompt.contains("Roman script"))
         assertTrue(romanPrompt.contains("Shadow Flow"))
         assertTrue(romanPrompt.contains("user@example.com"))
-        assertTrue(romanPrompt.contains("NEVER invent, add, or assume"))
+        assertTrue(romanPrompt.contains("Never invent facts"))
 
         val devPrompt = PromptBuilder.buildCleanupSystemPrompt(
             mode = DictationMode.FORMAL,
@@ -33,8 +33,8 @@ class PromptAndSnippetTest {
             dictionary = emptyList(),
             snippets = emptyList()
         )
-        assertTrue(devPrompt.contains("HINGLISH / HINDI SCRIPT = DEVANAGARI"))
-        assertTrue(devPrompt.contains("MODE: FORMAL"))
+        assertTrue(devPrompt.contains("Devanagari"))
+        assertTrue(devPrompt.contains("professional tone"))
 
         val translatePrompt = PromptBuilder.buildCleanupSystemPrompt(
             mode = DictationMode.TRANSLATE_TO_ENGLISH,
@@ -43,7 +43,7 @@ class PromptAndSnippetTest {
             dictionary = emptyList(),
             snippets = emptyList()
         )
-        assertTrue(translatePrompt.contains("OUTPUT LANGUAGE: English only"))
+        assertTrue(translatePrompt.contains("Translate accurately to English"))
     }
 
     @Test

@@ -154,6 +154,8 @@ class DictationPipelineTest {
     fun `persistent failure keeps audio and succeeds on manual retryPendingItem`() = runTest {
         fakeVault.saveApiKey(AiProvider.OPENAI, "dummy_token_openai_abc")
         prefs.setProvider(AiProvider.OPENAI)
+        prefs.setDictationMode(DictationMode.CLEAN)
+        prefs.setHinglishScript(HinglishScript.ROMAN)
 
         // Exhaust all 3 retry attempts
         repeat(3) {
@@ -173,7 +175,7 @@ class DictationPipelineTest {
         val savedItem = db.historyDao().getById(failedOutcome.historyId!!)!!
         assertEquals(DictationStatus.FAILED_PENDING.name, savedItem.status)
 
-        // Now server recovers
+        // Now server recovers (CLEAN mode uses 0 LLM tokens for English!)
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """{"text":"Please send the invoice by Friday.","language":"en"}"""
