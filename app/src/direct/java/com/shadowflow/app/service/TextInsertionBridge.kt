@@ -79,7 +79,9 @@ object TextInsertionBridge {
     fun openKeyboardInActiveApp(context: Context): Boolean {
         val ime = ShadowFlowInputMethodService.instance ?: return false
         return try {
-            ime.requestShowSelf(0)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                ime.requestShowSelf(0)
+            }
             true
         } catch (_: Exception) {
             true
