@@ -419,7 +419,7 @@ object HinglishTransliterator {
         'ॉ' to "o", 'ॅ' to "ae"
     )
 
-    private val CONSONANTS = mapOf(
+    private val CONSONANTS = mapOf<Char, String>(
         'क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'ङ' to "ng",
         'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh", 'ञ' to "ny",
         'ट' to "t", 'ठ' to "th", 'ड' to "d", 'ढ' to "dh", 'ण' to "n",
@@ -427,9 +427,9 @@ object HinglishTransliterator {
         'प' to "p", 'फ' to "ph", 'ब' to "b", 'भ' to "bh", 'म' to "m",
         'य' to "y", 'र' to "r", 'ल' to "l", 'व' to "w",
         'श' to "sh", 'ष' to "sh", 'स' to "s", 'ह' to "h",
-        // Precomposed Nukta consonants
-        'क़' to "q", 'ख़' to "kh", 'ग़' to "gh", 'ज़' to "z",
-        'ड़' to "d", 'ढ़' to "dh", 'फ़' to "f", 'य़' to "y"
+        // Precomposed Unicode nukta consonants (decomposed base + \u093C is handled via NUKTA_BASE_MAP)
+        '\u0958' to "q", '\u0959' to "kh", '\u095A' to "gh", '\u095B' to "z",
+        '\u095C' to "d", '\u095D' to "dh", '\u095E' to "f", '\u095F' to "y"
     )
 
     private val NUKTA_BASE_MAP = mapOf(
