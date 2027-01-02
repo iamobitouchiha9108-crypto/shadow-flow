@@ -30,7 +30,7 @@ object SnippetExpander {
         for (snippet in snippets.sortedByDescending { it.triggerPhrase.length }) {
             val trigger = snippet.triggerPhrase.trim()
             if (trigger.isEmpty()) continue
-            val regex = Regex("(?i)(?<![\\p{L}\\p{N}_])${Regex.escape(trigger)}(?![\\p{L}\\p{N}_])")
+            val regex = Regex("(?i)(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(trigger)}(?![\\p{L}\\p{M}\\p{N}_])")
             result = regex.replace(result, Regex.escapeReplacement(snippet.expansionText))
         }
 
@@ -43,10 +43,10 @@ object SnippetExpander {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
             for (alias in aliases) {
-                val regex = Regex("(?i)(?<![\\p{L}\\p{N}_])${Regex.escape(alias)}(?![\\p{L}\\p{N}_])")
+                val regex = Regex("(?i)(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(alias)}(?![\\p{L}\\p{M}\\p{N}_])")
                 result = regex.replace(result, Regex.escapeReplacement(term))
             }
-            val exactRegex = Regex("(?i)(?<![\\p{L}\\p{N}_])${Regex.escape(term)}(?![\\p{L}\\p{N}_])")
+            val exactRegex = Regex("(?i)(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(term)}(?![\\p{L}\\p{M}\\p{N}_])")
             result = exactRegex.replace(result, Regex.escapeReplacement(term))
         }
 

@@ -16,7 +16,7 @@ sealed class VoiceAction {
 object VoiceCommandRouter {
 
     private val WAKE_PREFIX_REGEX = Regex(
-        "^(?:hey|he|hi|ok|okay|hello|o|हे|ओके)?[,.;:!?\\s-]*(?:shadow|shado|sadow|sheldon|शैडो|शेडो)\\b[,.;:!?\\s-]*",
+        "^(?:hey|he|hi|ok|okay|hello|o|हे|ओके)?[,.;:!?\\s-]*(?:shadow|shado|sadow|sheldon|शैडो|शेडो)(?![\\p{L}\\p{M}\\p{N}_])[,.;:!?\\s-]*",
         RegexOption.IGNORE_CASE
     )
 
@@ -52,7 +52,9 @@ object VoiceCommandRouter {
         "पर" to "par",
         "पे" to "pe",
         "में" to "me"
-    )
+    ).map { (hi, latin) ->
+        Regex("(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(hi)}(?![\\p{L}\\p{M}\\p{N}_])") to latin
+    }
 
     private val LOCK_SCREEN_PHRASES = listOf(
         "password khol", "screen ka password", "screen password", "lock khol",
@@ -108,10 +110,8 @@ object VoiceCommandRouter {
             .replace(Regex("\\s+"), " ")
             .trim()
 
-        for ((hi, latin) in DEVANAGARI_TERM_MAP) {
-            if (normalized.contains(hi)) {
-                normalized = normalized.replace(hi, latin)
-            }
+        for ((hiRegex, latin) in DEVANAGARI_TERM_MAP) {
+            normalized = hiRegex.replace(normalized, latin)
         }
         normalized = normalized.replace(Regex("\\s+"), " ").trim()
 

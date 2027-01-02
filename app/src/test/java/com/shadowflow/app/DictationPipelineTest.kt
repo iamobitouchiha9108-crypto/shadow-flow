@@ -411,10 +411,10 @@ class DictationPipelineTest {
             targetAppLabel = "WhatsApp"
         ) as PipelineOutcome.ReadyToInsert
 
-        assertEquals("send to hello@shadowflow.app", outcome.finalText)
+        assertEquals("Send to hello@shadowflow.app", outcome.finalText)
         val saved = db.historyDao().getById(outcome.historyId)
         assertEquals("WhatsApp", saved?.targetAppLabel)
-        assertEquals("send to hello@shadowflow.app", saved?.finalText)
+        assertEquals("Send to hello@shadowflow.app", saved?.finalText)
     }
 
     @Test
