@@ -9,6 +9,7 @@ import com.shadowflow.app.data.local.UserSettings
 import com.shadowflow.app.data.model.DictationHistoryItem
 import com.shadowflow.app.data.model.DictationMode
 import com.shadowflow.app.data.model.DictationStatus
+import com.shadowflow.app.data.model.HinglishScript
 import com.shadowflow.app.data.remote.ApiError
 import com.shadowflow.app.data.remote.ApiResult
 import com.shadowflow.app.data.remote.PromptBuilder
